@@ -12,11 +12,12 @@ import {
   RotateCcwIcon,
   UploadIcon,
 } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { cn } from "../../ui/lib/utils";
 import { Spinner } from "../../ui/spinner";
+import { attempt } from "../controllers";
 import { downloadText } from "../download";
 import { dropFromFiles } from "../drop";
 import type { Translate } from "../i18n";
@@ -233,6 +234,29 @@ function ShotNotice() {
   );
 }
 
+function VirtualSetup() {
+  const page = usePage();
+  const t = useT();
+  const [status, setStatus] = useState<"idle" | "pending" | "sent" | "failed">("idle");
+  async function connect() {
+    setStatus("pending");
+    const result = await attempt(() => page.ctx.client.call("wifi_ap", {
+      ssid: "PassportSim-Lab", bssid: "02:00:00:72:00:01", rssi: -43, channel: 1, auth: "open",
+    }));
+    setStatus(result.ok ? "sent" : "failed");
+  }
+  return (
+    <div className="flex flex-col items-start gap-1.5 text-sm">
+      <p>{t("lab.hint")}</p>
+      <Button data-action="wifi-lab" disabled={status === "pending"} size="sm" onClick={() => void connect()}>
+        {t("lab.connect")}
+      </Button>
+      {status === "failed" && <p role="alert">{t("lab.retry")}</p>}
+      {status === "sent" && <p role="status">{t("lab.sent")}</p>}
+    </div>
+  );
+}
+
 export function Firmware() {
   const page = usePage();
   const t = useT();
@@ -341,6 +365,7 @@ export function Firmware() {
       {text}
     </p>
   );
+  const setup = loader.state === "loaded" && loader.image === "play-72-r8159" ? <VirtualSetup /> : null;
   const root = {
     "aria-label": t("firmware.title"),
     "data-loader": "",
@@ -362,6 +387,7 @@ export function Firmware() {
           <HistoryDialog size="sm" />
         </div>
         <PlayForm compact disabled={loading} />
+        {setup}
         {message}
         <PlayPageLink message={loader.message} />
         {noElf ? <ElfHint /> : null}
@@ -400,6 +426,7 @@ export function Firmware() {
       </div>
       <StaysHere className="-mt-2" />
       <PlayForm compact={false} disabled={loading} />
+      {setup}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-muted-foreground text-xs uppercase tracking-wide">{t("firmware.current")}</span>

@@ -105,7 +105,7 @@ pub struct CommandRow {
 pub struct BleProfile {
     pub idf: String,
     pub module: String,
-    /// The 7 hooks, in handler order.
+    /// The controller hooks, in handler order.
     pub hooks: Vec<HookRow>,
     pub calls: Vec<String>,
     /// Required data symbols with their size.
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn the_profile_names_the_seven_vhci_functions() {
+    fn the_profile_names_the_controller_and_sleep_functions() {
         let p = BleProfile::load();
         assert_eq!((p.idf.as_str(), p.module.as_str()), ("5.5.3", "ble"));
         let names: Vec<&str> = p.hooks.iter().map(|h| h.name.as_str()).collect();
@@ -466,12 +466,15 @@ mod tests {
                 "esp_vhci_host_check_send_available",
                 "esp_vhci_host_send_packet",
                 "esp_vhci_host_register_callback",
+                "esp_bt_sleep_enable",
+                "esp_bt_sleep_disable",
             ]
         );
         for (i, hook) in p.hooks.iter().enumerate() {
             assert_eq!(usize::from(hook.handler), i);
             assert_eq!(hook.section, ".flash.text");
-            assert!(hook.variants.iter().any(|v| v.builds.contains("pk")));
+            let build = if i < 7 { "pk" } else { "xiaozhi51" };
+            assert!(hook.variants.iter().any(|v| v.builds.contains(build)));
         }
         assert!(p.calls.iter().any(|c| c == "xQueueGiveFromISR"));
         assert!(p.calls.iter().any(|c| c == "vPortYieldFromISR"));

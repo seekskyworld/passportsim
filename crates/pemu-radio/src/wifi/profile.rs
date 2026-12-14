@@ -348,7 +348,7 @@ mod tests {
         let p = WifiProfile::load();
         assert_eq!(p.idf, "5.5.3");
         assert_eq!(p.module, "wifi");
-        assert_eq!(p.hooks.len(), 21);
+        assert_eq!(p.hooks.len(), 25);
         assert_eq!(p.hook(0).map(|h| h.name.as_str()), Some("esp_wifi_init"));
         assert_eq!(
             p.hook(13).map(|h| h.name.as_str()),
@@ -470,7 +470,7 @@ mod tests {
                 assert!(
                     variant.builds.split(',').all(|b| matches!(
                         b,
-                        "scan3" | "probe2" | "demo" | "official" | "probe_wifi_http"
+                        "scan3" | "probe2" | "demo" | "official" | "probe_wifi_http" | "xiaozhi51"
                     )),
                     "hook `{}` names an unknown build in `{}`",
                     hook.name,
@@ -533,7 +533,7 @@ mod tests {
                 .iter()
                 .filter(|g| g.1 == "wifi_init_completed")
                 .count(),
-            15
+            19
         );
     }
 

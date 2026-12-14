@@ -65,8 +65,8 @@ snapshots, screenshots and the firmware history stay in the browser. It can be s
   Without the app's ELF, a radio binds only if every function it hooks is found in the image.
 - **The radio world is virtual.** Bluetooth talks to a built-in virtual central, never a real
   phone; pairing, extended advertising and firmware acting as a central are not supported. Wi-Fi
-  joins scripted open or WPA2-PSK access points as a station, with no internet; SoftAP is not
-  supported. A port bridge to services on your computer works only with the native daemon.
+  joins scripted open or WPA2-PSK access points as a station, with no internet. SoftAP supports only
+  [offline XiaoZhi setup](xiaozhi.md). A port bridge to services on your computer works only with the native daemon.
 - **The battery does not charge or drain by itself.** Its level changes only when you set it.
 - **Timing is approximate by default.** The default `fast` profile completes hardware operations
   at once. The calibrated `device` profile (`--profile device` on the command line, not offered

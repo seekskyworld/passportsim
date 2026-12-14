@@ -64,6 +64,7 @@
 # bytes with the corpus skeleton. It links no `esp_wifi_scan_*` and no
 # `esp_wifi_disconnect_internal`, so those rows skip by name for it.
 #
+# The xiaozhi51 profile adds power save and single-record scan/status calls. See docs/xiaozhi.md.
 # The hashes were computed over the ELF section bytes at each symbol address of the corpus ELFs,
 # and the machine checks them against the boot app's flash segments, which hold the same bytes
 # (`crates/pemu-machine/src/hle.rs`).
@@ -102,6 +103,11 @@ builds = "probe_wifi_http"
 size = 216
 code_sha256 = "a8663cb6b7bd927d59b455cfce2322801b9aae4f91515ee73c5c0e8cf220617b"
 
+[[variant]]
+builds = "xiaozhi51"
+size = 556
+code_sha256 = "c769139de9a9924a648a3a8d96087afbdbb617fe437d8fc7a795bad0ffb42d11"
+
 [[hook]]
 name = "esp_wifi_deinit"
 handler = 1
@@ -112,6 +118,11 @@ guard = "esp_wifi_get_user_init_flag_internal"
 builds = "scan3,probe2,demo,official,probe_wifi_http"
 size = 30
 code_sha256 = "297d7ed131c7539ff87f11fd6442b093c6d4e74bc344bbcaf9481ed69b98237e"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 20
+code_sha256 = "1282fca2b2ea83a8e1fedd08d7257c82c3c92a78385ae76adb509180c809a154"
 
 [[hook]]
 name = "esp_wifi_set_mode"
@@ -355,6 +366,50 @@ guard = "wifi_init_completed"
 builds = "scan3,probe2,demo,official,probe_wifi_http"
 size = 52
 code_sha256 = "ed9f3bb076e8cb297525f3704b73ede2e1c95ec0e9a4e173e092cdc25367bb3a"
+
+[[hook]]
+name = "esp_wifi_set_ps"
+handler = 21
+section = ".flash.text"
+guard = "wifi_init_completed"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 88
+code_sha256 = "8056c878d16d272f72f576b3ce8af52895db75f47cf2319ea1b712386dff1ae1"
+
+[[hook]]
+name = "esp_wifi_scan_get_ap_record"
+handler = 22
+section = ".flash.text"
+guard = "wifi_init_completed"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 120
+code_sha256 = "bb3ab5b1f3c80ea3660fdd0b392606ec19fd75f7810276eb388c569771fdfe2e"
+
+[[hook]]
+name = "esp_wifi_clear_ap_list"
+handler = 23
+section = ".flash.text"
+guard = "wifi_init_completed"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 90
+code_sha256 = "f4c783c0ffe1ce5813079bf058355f3d24a552eff18f776d867d06c11240af6c"
+
+[[hook]]
+name = "esp_wifi_sta_get_ap_info"
+handler = 24
+section = ".flash.text"
+guard = "wifi_init_completed"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 98
+code_sha256 = "988d877d66e13c9d64a5db9a86cceac4f431625b5f59b3063e493ae4a952ce68"
 
 # ## Nested-call targets
 #

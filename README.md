@@ -23,7 +23,7 @@ Run unmodified ESP-IDF firmware in your browser or on your desktop.
 
 </div>
 
-This fork adds [local play previews and a Key Check example](examples/key-check/README.md).
+This fork adds [local play previews and a Key Check example](examples/key-check/README.md). It also supports [offline XiaoZhi setup for play 72](docs/xiaozhi.md).
 
 ## What you can do
 

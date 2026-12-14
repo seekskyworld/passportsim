@@ -105,7 +105,14 @@ const FUNCTIONS: [&str; 44] = [
 /// guards of `wifi.toml` (`wifi_init_completed`, `esp_wifi_get_user_init_flag_internal`) with
 /// `wifi_deinit_internal`, whose first call is the second one and so pins which 18-byte function
 /// it is, and `esp_wifi_deinit_internal`, the next blob function on that path.
-const MORE_FUNCTIONS: [&str; 12] = [
+const MORE_FUNCTIONS: [&str; 19] = [
+    "esp_wifi_set_ps",
+    "esp_wifi_scan_get_ap_record",
+    "esp_wifi_clear_ap_list",
+    "esp_wifi_sta_get_ap_info",
+    "esp_bt_sleep_enable",
+    "esp_bt_sleep_disable",
+    "esp_netif_receive",
     "esp_panic_handler",
     "abort",
     "__assert_func",
@@ -287,7 +294,7 @@ fn builds() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
 
 #[test]
 fn every_corpus_build_recovers_what_its_elf_names_and_nothing_it_does_not() {
-    let builds = builds();
+    let builds = reference_builds();
     for (id, flash, elf_bytes) in &builds {
         let elf = ElfInfo::parse(elf_bytes).expect("the ELF parses");
         let app = app(flash);
@@ -305,6 +312,10 @@ fn every_corpus_build_recovers_what_its_elf_names_and_nothing_it_does_not() {
                     );
                 }
                 (Resolution::Missing(_), None) => {}
+                (Resolution::Missing(_), Some(sym))
+                    if *id == "xiaozhi51"
+                        && function.name == "esp_event_post_wrapper"
+                        && (sym.size as usize) < pemu_hle::image_symbols::LEAD_BYTES => {}
                 (other, want) => panic!(
                     "{id}: {} recovered as {other:?}, the ELF has {:?}",
                     function.name,
@@ -463,12 +474,29 @@ fn calls(code: &[u8], base: u32) -> Vec<(u32, u32)> {
     out
 }
 
+/// Optional local reference for generation and validation. The downloaded play is
+/// tested separately: its link addresses differ from a local build's ELF.
+fn reference_builds() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
+    match (
+        std::env::var_os("PASSPORTSIM_XIAOZHI_MERGED"),
+        std::env::var_os("PASSPORTSIM_XIAOZHI_ELF"),
+    ) {
+        (None, None) => builds(),
+        (Some(flash), Some(elf)) => vec![(
+            "xiaozhi51",
+            std::fs::read(flash).expect("read rebuilt merged image"),
+            std::fs::read(elf).expect("read matching app ELF"),
+        )],
+        _ => panic!("set both PASSPORTSIM_XIAOZHI_MERGED and PASSPORTSIM_XIAOZHI_ELF"),
+    }
+}
+
 /// Writes the rules measured on every build of the data root to standard output, in the file's
 /// format. Run it by name with `--ignored --nocapture` after a corpus change.
 #[test]
 #[ignore = "a generator: prints image-symbols.toml rows from the corpus"]
 fn print_image_symbol_rules() {
-    let builds = builds();
+    let builds = reference_builds();
     assert!(!builds.is_empty(), "the generator needs the corpus");
     let names: Vec<&str> = FUNCTIONS
         .iter()
@@ -493,6 +521,10 @@ fn print_image_symbol_rules() {
             let Some(sym) = elf.symbols.lookup(name) else {
                 continue;
             };
+            // A short tail-call wrapper cannot supply a recovery key.
+            if (sym.size as usize) < pemu_hle::image_symbols::LEAD_BYTES {
+                continue;
+            }
             assert!(code_section(sym.addr).is_some(), "{id}: {name} is not code");
             let code = app
                 .bytes(sym.addr, sym.size)
@@ -612,7 +644,7 @@ fn profile_hooks(file: &str) -> Vec<String> {
 #[test]
 #[ignore = "a generator: prints the profile variant of every hook on every corpus build"]
 fn print_profile_variants() {
-    let builds = builds();
+    let builds = reference_builds();
     assert!(!builds.is_empty(), "the generator needs the corpus");
     for file in ["ble.toml", "wifi.toml"] {
         let hooks = profile_hooks(file);
@@ -671,9 +703,9 @@ fn profile_guards(file: &str) -> Vec<(String, String)> {
 #[test]
 fn the_first_call_of_every_guarded_hook_reaches_its_guard() {
     let guards = profile_guards("wifi.toml");
-    assert_eq!(guards.len(), 16, "the guarded rows of wifi.toml");
+    assert_eq!(guards.len(), 20, "the guarded rows of wifi.toml");
     let blob = pemu_hle::tripwire::blob_defined_set();
-    for (id, flash, elf_bytes) in &builds() {
+    for (id, flash, elf_bytes) in &reference_builds() {
         let elf = ElfInfo::parse(elf_bytes).expect("the ELF parses");
         let app = app(flash);
         let mut checked = 0;

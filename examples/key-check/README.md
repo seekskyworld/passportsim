@@ -10,7 +10,15 @@ bun run build
 ```
 
 下载并解压 [PassportSim v1.0.3 网页包](https://github.com/BlackHole1/passportsim/releases/download/v1.0.3/passportsim-1.0.3-web.tar.gz)。
-将其中的 `pemu_wasm.wasm` 和 `official.pebundle` 复制到 `web/dist/`，保留刚构建的前端文件。
+只将其中的 `official.pebundle` 复制到 `web/dist/` 作为演示固件。
+[小智离线配网](../../docs/xiaozhi.md)需要本分支的模拟器内核。从仓库根目录构建并安装它。
+
+```sh
+rustup target add wasm32-unknown-unknown --toolchain 1.93.0
+RUSTUP_TOOLCHAIN=1.93.0 cargo build -p pemu-wasm --lib --target wasm32-unknown-unknown --profile wasm-release
+cp target/wasm32-unknown-unknown/wasm-release/pemu_wasm.wasm web/dist/
+```
+
 在 `web/` 目录启动本地服务。
 
 ```sh

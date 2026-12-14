@@ -72,7 +72,7 @@ Elle peut être servie par `passportsim serve`, par `just run` ou comme site sta
 - **Le monde radio est virtuel.** Le Bluetooth dialogue avec une centrale virtuelle intégrée, jamais
   avec un vrai téléphone ; l'appairage, l'advertising étendu et un firmware jouant le rôle de
   centrale ne sont pas pris en charge. Le Wi-Fi rejoint en station des points d'accès scriptés,
-  ouverts ou WPA2-PSK, sans internet ; le SoftAP n'est pas pris en charge. Un pont de ports vers des
+  ouverts ou WPA2-PSK, sans internet. Le SoftAP se limite à la [configuration hors ligne de XiaoZhi](../../xiaozhi.md). Un pont de ports vers des
   services de votre ordinateur ne fonctionne qu'avec le démon natif.
 - **La batterie ne se charge ni ne se décharge d'elle-même.** Son niveau ne change que lorsque vous
   le réglez.

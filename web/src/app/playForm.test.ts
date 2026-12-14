@@ -154,6 +154,18 @@ test("a Chinese reader is shown the play's Chinese title", async () => {
 });
 
 describe("preview in the current simulator", () => {
+  test("choosing XiaoZhi requires confirmation before any firmware request", async () => {
+    const { fetchPlay, urls } = await playSite(firmware());
+    const mounted = mountPage(fetchPlay, "?mode=advanced&install=846");
+    await settle();
+    const dialog = mounted.mount.querySelector<HTMLDialogElement>("[data-preview]")!;
+    dialog.querySelector<HTMLButtonElement>('[data-choice="72"]')!.click();
+    await settle();
+    expect(dialog.querySelector("input")?.value).toBe("72");
+    expect(urls).toEqual([]);
+    expect(mounted.mount.querySelector('[data-action="wifi-lab"]')).toBeNull();
+  });
+
   test("a deep link waits for confirmation and uses the same relay as the play box", async () => {
     const { fetchPlay, urls } = await playSite(firmware());
     const mounted = mountPage(fetchPlay, "?mode=advanced&install=1039");

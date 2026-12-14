@@ -273,9 +273,22 @@ pub fn wifi_ap_on(session: &mut Session, args: &WifiApArgs) -> Result<Output, Ap
     // Anything journaled before this call applies first, so the air read here is the air now.
     let now = session.now();
     session.run_until(now);
-    let air = wifi_state(session)?.map(|st| st.aps).unwrap_or_default();
+    let state = wifi_state(session)?;
+    let ready = state.as_ref().is_some_and(|st| st.portal_ready());
+    let air = state.map(|st| st.aps).unwrap_or_default();
     let (next, what) = apply(&air, args)?;
     if args.ssid.is_some() {
+        if !args.remove
+            && next
+                .iter()
+                .any(|ap| args.names(ap) && pemu_radio::wifi::is_setup_network(ap))
+            && !ready
+        {
+            return Err(ApiError::new(
+                E_STATE,
+                "Open Configure Network on the emulated device first.",
+            ));
+        }
         session
             .machine()
             .input(At::Now, InputEvent::Env(EnvChange::WifiAps(next.clone())))

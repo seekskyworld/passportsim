@@ -7,7 +7,7 @@
 #
 # ## Hooks
 #
-# The 7 VHCI functions of `bt/controller/esp32c3/bt.c` are replaced whole. For each one binding
+# The controller functions of `bt/controller/esp32c3/bt.c` are replaced whole. For each one binding
 # checks presence, section, size and the SHA-256 of the skeleton of its first 32 code bytes.
 # `handler` is the `HandlerKind` number the module's hook carries.
 #
@@ -30,6 +30,7 @@
 # log was not compared, so for it the flag is UNVERIFIED. An image none of them match is
 # `unsupported image`; extending this list is how a new shape is admitted.
 #
+# The xiaozhi51 profile adds the two optional modem sleep calls. See docs/xiaozhi.md.
 # The hashes were computed over the ELF section bytes at each symbol address of the corpus ELFs,
 # and the machine checks them against the boot app's flash segments, which hold the same bytes
 # (`crates/pemu-machine/src/hle.rs`).
@@ -59,6 +60,11 @@ builds = "probe2,scan3"
 size = 676
 code_sha256 = "bdeb7b9fed5c196d8af18cd2322a015f73b3819c756afc7a7f74eee947a06923"
 
+[[variant]]
+builds = "xiaozhi51"
+size = 1486
+code_sha256 = "509703711fec81313ce8455062f6066841aec45eabc81c04ea1efb4f45d910fd"
+
 [[hook]]
 name = "esp_bt_controller_deinit"
 handler = 1
@@ -73,6 +79,11 @@ code_sha256 = "3b6ecb33616e754ca51672a5bdc64310f6bebbf6ae66610041f32593409414a2"
 builds = "official,probe2,scan3"
 size = 64
 code_sha256 = "a68f33a4d643a7102a50ce7c74d6f3e77478585fa5da701471a8cf11fbf5f464"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 64
+code_sha256 = "7d99804397a2524325a9b0cd0aedfbe78b2599be7e774d95b0d66eed14240185"
 
 [[hook]]
 name = "esp_bt_controller_enable"
@@ -89,6 +100,11 @@ builds = "official,probe2,scan3"
 size = 236
 code_sha256 = "45cb47525505e716df9e32dd4aa50e2b052a090f311f8f9cb3d8f206270ab215"
 
+[[variant]]
+builds = "xiaozhi51"
+size = 344
+code_sha256 = "ad5cc1cf0efd01a75ae28bd8ed7457f4ceaf43fcd5d0ab68321b0054b4df2731"
+
 [[hook]]
 name = "esp_bt_controller_disable"
 handler = 3
@@ -103,6 +119,11 @@ code_sha256 = "ab2a55730dea790220b42c964372189cb16c1e8099fa6f5e0696cc7005440093"
 builds = "official,probe2,scan3"
 size = 102
 code_sha256 = "f92fe3f59d462888e84725b45d512a8d14b6cf52059e57c8739e217d55ddd8c4"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 206
+code_sha256 = "4d877dbe5154ac1a51dc2f587ea1cc2b370db0b0e4fcb05fdeae79012e901b71"
 
 [[hook]]
 name = "esp_vhci_host_check_send_available"
@@ -119,6 +140,11 @@ builds = "official,probe2,scan3"
 size = 32
 code_sha256 = "5f7ee4ea4289c674a61b0b947322e39ebbaf99772a0e54e7efe932420a63d47b"
 
+[[variant]]
+builds = "xiaozhi51"
+size = 22
+code_sha256 = "7306c17abb71385c10d4ba04b8ae696c9726b2c7e89d39ca711de0f259efa4ce"
+
 [[hook]]
 name = "esp_vhci_host_send_packet"
 handler = 5
@@ -133,6 +159,11 @@ code_sha256 = "dadf613bc849da716d85f47931011d3dcb6f61a56cc7f91e4717488be1433a0b"
 builds = "official,probe2,scan3"
 size = 58
 code_sha256 = "dad5a0613f9c064071f1a318cec7df991bb270945eb8ef5144f66ee95ffba8a4"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 52
+code_sha256 = "4b67d0ca621da02d0c8ce97c9c4b1fec3f7e43f8c109a7a534773a616626818f"
 
 [[hook]]
 name = "esp_vhci_host_register_callback"
@@ -149,6 +180,31 @@ builds = "official,probe2,scan3"
 size = 38
 code_sha256 = "ed12d54440f0b00fffd6d9f64323b76d9c16c78cd740734495471e63b14ffdad"
 
+[[variant]]
+builds = "xiaozhi51"
+size = 40
+code_sha256 = "1885f940a568d0811944b77ad2d6965f1360854f88c87916a692ad8cec20d984"
+
+[[hook]]
+name = "esp_bt_sleep_enable"
+handler = 7
+section = ".flash.text"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 54
+code_sha256 = "e5be89b26169940ea935c2dee23d229e6c359ff07c028a55ba0c891e2e147bf9"
+
+[[hook]]
+name = "esp_bt_sleep_disable"
+handler = 8
+section = ".flash.text"
+
+[[variant]]
+builds = "xiaozhi51"
+size = 56
+code_sha256 = "e5be89b26169940ea935c2dee23d229e6c359ff07c028a55ba0c891e2e147bf9"
+
 # ## Nested-call targets
 #
 # Resolved by name, never hooked. Each is required: an image that links the BLE controller but not
@@ -158,6 +214,7 @@ code_sha256 = "ed12d54440f0b00fffd6d9f64323b76d9c16c78cd740734495471e63b14ffdad"
 # log lines, `esp_read_mac` gives the `Bluetooth MAC` line its address, `esp_intr_alloc` routes the
 # radio source to the magic ISR in U4 and `esp_intr_free` releases it at
 # deinit.
+
 [[call]]
 name = "xTaskCreatePinnedToCore"
 

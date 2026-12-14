@@ -1,4 +1,4 @@
-//! The 7 VHCI handlers and the `btController` worker, as the BLE module's `ModuleHost`.
+//! The controller handlers and the `btController` worker, as the BLE module's `ModuleHost`.
 //!
 //! Each handler implements the observable contract of its IDF 5.5.3 `bt.c` function:
 //!
@@ -81,6 +81,7 @@ mod cfg_off {
     pub const CPU: u32 = 11;
     pub const MODE: u32 = 12;
     pub const MAX_ACT: u32 = 13;
+    pub const SLEEP_MODE: u32 = 14;
 }
 
 pub const RECENT_TX: usize = 16;
@@ -97,6 +98,42 @@ pub mod handler {
     pub const CHECK_SEND: u16 = 4;
     pub const SEND_PACKET: u16 = 5;
     pub const REGISTER_CB: u16 = 6;
+    pub const SLEEP_ENABLE: u16 = 7;
+    pub const SLEEP_DISABLE: u16 = 8;
+}
+
+/// The observable modem sleep policy. No physical current draw or oscillator timing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModemSleep {
+    #[default]
+    Unsupported,
+    Disabled,
+    Enabled,
+}
+
+// Optional final field. Older snapshots and images with no modem sleep keep their exact bytes.
+impl SnapValue for ModemSleep {
+    fn snap_write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Unsupported => {}
+            Self::Disabled => out.push(0xb0),
+            Self::Enabled => out.push(0xb1),
+        }
+    }
+
+    fn snap_read(r: &mut SnapReader<'_>) -> Result<Self, pemu_core::snap::SnapError> {
+        if r.is_empty() {
+            return Ok(Self::Unsupported);
+        }
+        match r.byte()? {
+            0xb0 => Ok(Self::Disabled),
+            0xb1 => Ok(Self::Enabled),
+            _ => Err(pemu_core::snap::SnapError::Malformed {
+                at: "hle.machine",
+                reason: "unknown BLE modem sleep policy",
+            }),
+        }
+    }
 }
 
 /// The BLE module's runtime state, kept as bytes in the `hle.machine` section.
@@ -130,6 +167,7 @@ pub struct BleState {
     /// Guest-heap blocks the replaced controller blob would have held.
     pub ledger: Ledger,
     pub external: External,
+    pub modem_sleep: ModemSleep,
 }
 
 /// The external HCI bridge. While attached, the guest's packets go to [`External::outbound`] for
@@ -214,6 +252,7 @@ snap_struct!(BleState {
     capture,
     ledger,
     external,
+    modem_sleep,
 });
 
 impl BleState {
@@ -257,6 +296,8 @@ fn handler_name(kind: HandlerKind) -> Option<&'static str> {
         handler::CHECK_SEND => "ble.check_send_available",
         handler::SEND_PACKET => "ble.send_packet",
         handler::REGISTER_CB => "ble.register_callback",
+        handler::SLEEP_ENABLE => "ble.sleep_enable",
+        handler::SLEEP_DISABLE => "ble.sleep_disable",
         _ if kind == worker_handler(MagicKind::BtWorker) => "ble.worker",
         _ => return None,
     })
@@ -503,7 +544,7 @@ impl BleHost {
                 if cfg == 0 {
                     return ret(ESP_ERR_INVALID_ARG);
                 }
-                let mut raw = [0u8; 14];
+                let mut raw = [0u8; 15];
                 if g.read(cfg, &mut raw).is_err() {
                     return hle_common::fault("ble", "esp_bt_controller_config_t", cfg);
                 }
@@ -528,6 +569,11 @@ impl BleHost {
                 {
                     return hle_common::fault("ble", "esp_bt_controller_config_t", cfg);
                 }
+                st.modem_sleep = if at(cfg_off::SLEEP_MODE) == 1 {
+                    ModemSleep::Disabled
+                } else {
+                    ModemSleep::Unsupported
+                };
                 words[w::CFG] = cfg;
                 words[w::STACK] = stack;
                 words[w::PRIO] = prio;
@@ -765,6 +811,9 @@ impl BleHost {
                     return call;
                 }
                 st.phy_logged = true;
+                if st.modem_sleep == ModemSleep::Disabled {
+                    st.modem_sleep = ModemSleep::Enabled;
+                }
                 match self.set_status(g, STATUS_ENABLED) {
                     Ok(()) => ret(ESP_OK),
                     Err(fail) => fail,
@@ -842,6 +891,9 @@ impl BleHost {
                     Ok(STATUS_ENABLED) => {}
                     Ok(_) => return ret(ESP_ERR_INVALID_STATE),
                     Err(fail) => return fail,
+                }
+                if st.modem_sleep == ModemSleep::Enabled {
+                    st.modem_sleep = ModemSleep::Disabled;
                 }
                 self.disable_rest(st, words, g)
             }
@@ -958,6 +1010,20 @@ impl BleHost {
         };
         match kind {
             handler::CHECK_SEND => ret(u32::from(status == STATUS_ENABLED)),
+            handler::SLEEP_ENABLE | handler::SLEEP_DISABLE => {
+                if status != STATUS_ENABLED {
+                    return ret(ESP_ERR_INVALID_STATE);
+                }
+                if st.modem_sleep == ModemSleep::Unsupported {
+                    return ret(ESP_ERR_NOT_SUPPORTED);
+                }
+                st.modem_sleep = if kind == handler::SLEEP_ENABLE {
+                    ModemSleep::Enabled
+                } else {
+                    ModemSleep::Disabled
+                };
+                ret(ESP_OK)
+            }
             handler::REGISTER_CB if status != STATUS_ENABLED => ret(ESP_FAIL),
             _ => {
                 let cb = g.reg(pemu_hle::guest_call::A0);
@@ -1108,6 +1174,8 @@ impl BleHost {
             "ble.worker" => self.worker(&mut st, &mut words, &resume, g.now().as_us()),
             "ble.disable" => self.disable(&mut st, &mut words, g),
             "ble.check_send_available" => self.immediate(handler::CHECK_SEND, &mut st, g),
+            "ble.sleep_enable" => self.immediate(handler::SLEEP_ENABLE, &mut st, g),
+            "ble.sleep_disable" => self.immediate(handler::SLEEP_DISABLE, &mut st, g),
             "ble.register_callback" => self.immediate(handler::REGISTER_CB, &mut st, g),
             other => HleAction::Fail(HleError::new(
                 HleErrorKind::Handler,
@@ -2152,6 +2220,36 @@ mod tests {
         let mut g = Guest::default();
         let (_, a) = h.enter(&mut Vec::new(), HandlerKind(handler::INIT), &mut g);
         assert_eq!(a, ret(ESP_ERR_INVALID_ARG), "a null config");
+    }
+
+    #[test]
+    fn modem_sleep_requires_mode_one_and_an_enabled_controller() {
+        let mut h = host();
+        let mut g = Guest::default();
+        let mut st = Vec::new();
+        let on = HandlerKind(handler::SLEEP_ENABLE);
+        assert_eq!(h.enter(&mut st, on, &mut g).1, ret(ESP_ERR_INVALID_STATE));
+        g.write(STATUS, &STATUS_ENABLED.to_le_bytes()).unwrap();
+        assert_eq!(h.enter(&mut st, on, &mut g).1, ret(ESP_ERR_NOT_SUPPORTED));
+        st = BleState {
+            modem_sleep: ModemSleep::Disabled,
+            ..Default::default()
+        }
+        .encode();
+        assert_eq!(h.enter(&mut st, on, &mut g).1, ret(ESP_OK));
+        assert_eq!(
+            BleState::decode(&st).unwrap().modem_sleep,
+            ModemSleep::Enabled
+        );
+        assert_eq!(
+            h.enter(&mut st, HandlerKind(handler::SLEEP_DISABLE), &mut g)
+                .1,
+            ret(ESP_OK)
+        );
+        assert_eq!(
+            BleState::decode(&st).unwrap().modem_sleep,
+            ModemSleep::Disabled
+        );
     }
 
     #[test]

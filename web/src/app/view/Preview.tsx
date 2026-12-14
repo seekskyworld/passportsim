@@ -114,6 +114,7 @@ function PreviewDialog({ initial }: { readonly initial: string }) {
           </span>
         </label>
         <div className="flex flex-wrap gap-2">
+          <Button data-choice="72" disabled={reading} onClick={() => choose("72")} size="sm" type="button" variant="outline">{t("preview.xiaozhi")}</Button>
           <Button disabled={reading} onClick={() => choose("846")} size="sm" type="button" variant="outline">{t("preview.timer")}</Button>
           <Button disabled={reading} onClick={() => choose("key-check")} size="sm" type="button" variant="outline">{t("preview.keys")}</Button>
         </div>

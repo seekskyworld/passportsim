@@ -54,6 +54,14 @@ body_sha256 = "c4d455eac92667eff2179dd93cb69e02e0e3206d60ed45b3ce88b69631fa21e3"
 refs = "btdm_controller_status@0xa+0xe"
 calls = "esp_log@0xd6 esp_log_timestamp@0xae"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 1486
+lead = "016152c0370a0000"
+body_sha256 = "c8ee850a313de6cf793bae0bbf6975acacc83414619cde950aa222a68753ca9f"
+refs = "btdm_controller_status@0x4+0x8"
+calls = "__assert_func@0x3a0 esp_log@0x56 esp_log_timestamp@0x36"
+
 [[function]]
 name = "esp_bt_controller_deinit"
 
@@ -70,6 +78,13 @@ size = 64
 lead = "411106c0b7070000"
 body_sha256 = "c67c8229ffea1dbee0cf3bab523b76b0cf3036f62342061cd5a33022626e90ef"
 refs = "btdm_controller_status@0x4+0x8"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 64
+lead = "b707000003a70700"
+body_sha256 = "414b20ddf5c261c1c7c32b65a359650119dc8271da8ea6f49a152b8690059830"
+refs = "btdm_controller_status@0x0+0x4"
 
 [[function]]
 name = "esp_bt_controller_enable"
@@ -90,6 +105,14 @@ body_sha256 = "a6e78202c542126bc4a9dafaa30d0a4145c3f88d2c0ddd0336135cac8f3067be"
 refs = "btdm_controller_status@0xa+0xe"
 calls = "esp_log@0xa0 esp_log_timestamp@0x76"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 344
+lead = "016152c0370a0000"
+body_sha256 = "8cdd2fc91f7dc518cd9470ebceb1c99ed022a3aa3f27debe51dbc051d2652b06"
+refs = "btdm_controller_status@0x4+0xa"
+calls = "esp_log@0x50 esp_log_timestamp@0x26"
+
 [[function]]
 name = "esp_bt_controller_disable"
 
@@ -106,6 +129,14 @@ size = 102
 lead = "411106c0b7070000"
 body_sha256 = "ed58b00330d5ef374a771ff13f0aa46cd236232c0ba9ecf94b1569309979f7ed"
 refs = "btdm_controller_status@0x4+0x8"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 206
+lead = "411126c0b7040000"
+body_sha256 = "fb6816c34d524dabcf9e5acefee926f2d1e9f3c5c279d0e7bc546e70cbcd4af2"
+refs = "btdm_controller_status@0x4+0x8"
+calls = "__assert_func@0xc6"
 
 [[function]]
 name = "esp_vhci_host_check_send_available"
@@ -124,6 +155,13 @@ lead = "411106c0b7070000"
 body_sha256 = "5f7ee4ea4289c674a61b0b947322e39ebbaf99772a0e54e7efe932420a63d47b"
 refs = "btdm_controller_status@0x4+0x8"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 22
+lead = "b707000003a70700"
+body_sha256 = "85b62fc6cb37f50cf063f48bbf958ec01585a29d4fd862fcdbe5106facd00114"
+refs = "btdm_controller_status@0x0+0x4"
+
 [[function]]
 name = "esp_vhci_host_send_packet"
 
@@ -141,6 +179,13 @@ lead = "411106c022c026c0"
 body_sha256 = "ce91ebbd38d74806adc793a25b06859bd51132164acd73fae2ee441fecd34e81"
 refs = "btdm_controller_status@0xc+0x10"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 52
+lead = "b707000003a70700"
+body_sha256 = "f609a7c922a0d0324ec94ff6fe2fd0f7d8e037565337fa8b2ca1c5061490843f"
+refs = "btdm_controller_status@0x0+0x4"
+
 [[function]]
 name = "esp_vhci_host_register_callback"
 
@@ -157,6 +202,13 @@ size = 38
 lead = "411106c0b7070000"
 body_sha256 = "3359e7f2d29b593a9a5e279acf752b8dc3dfb85bc6d787532d43e35b5b990102"
 refs = "btdm_controller_status@0x4+0x8"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 40
+lead = "b707000003a70700"
+body_sha256 = "7b13f876fa56eebe54a5d72e8571fdb8a20f27a50a55fa2fe03f951e6cc4e0c8"
+refs = "btdm_controller_status@0x0+0x4"
 
 [[function]]
 name = "esp_wifi_init"
@@ -177,6 +229,14 @@ body_sha256 = "3f8babe2a8c1683c80f0c8671b43d2988d866151525f5a28606dc2a2a030d477"
 refs = "s_wifi_inited@0xa+0xe"
 calls = "esp_log@0x86 esp_log_timestamp@0x64 wifi_deinit_internal@0x5c"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 556
+lead = "01114ac037090000"
+body_sha256 = "0b178815c99f3e56892e8d476b0da48203728b91551fb04bada9c8df885c0cb8"
+refs = "s_wifi_inited@0x4+0x8"
+calls = "esp_log@0x9c esp_log_timestamp@0x7e wifi_deinit_internal@0xa4"
+
 [[function]]
 name = "esp_wifi_deinit"
 
@@ -187,6 +247,14 @@ lead = "411106c0b7070000"
 body_sha256 = "7df9232eb038c7aa7c2f316282aaa4f2aac760dd5bc7f970570ee3e99e5fbdb3"
 refs = "s_wifi_inited@0x4+0x8"
 calls = "wifi_deinit_internal@0xe"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 20
+lead = "b707000083c70700"
+body_sha256 = "afaa0184ed960ff52da1277784b847b77db29f04d53f5394e857c891b87da5ff"
+refs = "s_wifi_inited@0x0+0x4"
+calls = "wifi_deinit_internal@0xa"
 
 [[function]]
 name = "esp_wifi_set_mode"
@@ -392,6 +460,13 @@ lead = "016106c022c026c0"
 body_sha256 = "2d5a3bb8235c2fac1574792794d39e0f298f4d1e2b5c3a5d35ef2647d290b55e"
 calls = "__assert_func@0x96"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 176
+lead = "01614ac04ec052c0"
+body_sha256 = "996b991fd9e64e0e479c6cf0403b96bacc82be91b212c6416644204fe8b7907b"
+calls = "__assert_func@0x4a"
+
 [[function]]
 name = "xQueueGenericCreate"
 
@@ -408,6 +483,13 @@ size = 126
 lead = "011106c022c026c0"
 body_sha256 = "4093c3a36d391a2ff76386da0b057deecf57617cad74b6419e2fe64a36d45a29"
 calls = "__assert_func@0x7a"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 124
+lead = "411106c022c026c0"
+body_sha256 = "b38bee5a5eebc761dad5484027e9ad5807e885a45e2366a42d698cb7646e891c"
+calls = "__assert_func@0x78"
 
 [[function]]
 name = "xQueueSemaphoreTake"
@@ -433,6 +515,13 @@ lead = "016106c022c026c0"
 body_sha256 = "fa8be0fce9ad1aaabe574db39f7035dc33b3a93a3402c08a14a4e619d5f2196c"
 calls = "__assert_func@0x40"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 356
+lead = "016106c022c026c0"
+body_sha256 = "f231bc915f4a256d476b536d3da2300326be8ecb6222d85b53bda151b7a17519"
+calls = "__assert_func@0x2e"
+
 [[function]]
 name = "xQueueGenericSend"
 
@@ -442,6 +531,13 @@ size = 446
 lead = "016106c022c026c0"
 body_sha256 = "e5426be12c1c875cd476cf68315ccfc087fac2a112f1fc734292c4d172a2ecff"
 calls = "__assert_func@0x48"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 420
+lead = "016106c022c026c0"
+body_sha256 = "def3f6b11d9aaecf4ac957991ccc687b57df4d9829ebde3845944ace61becd91"
+calls = "__assert_func@0x32"
 
 [[function]]
 name = "xQueueGiveFromISR"
@@ -459,6 +555,13 @@ size = 322
 lead = "011106c022c026c0"
 body_sha256 = "dd8fa5790dd201f0dbe95315bcc6315f6eec9c8de16c8287ed91b8e573b6c541"
 calls = "__assert_func@0x72"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 254
+lead = "011106c022c026c0"
+body_sha256 = "866c229115604fcd0f538d6ac04712206cfa3d2db2f526dbad5c089519beb30f"
+calls = "__assert_func@0x2a"
 
 [[function]]
 name = "vPortYieldFromISR"
@@ -480,6 +583,14 @@ body_sha256 = "7f89552d1e79f411968c03c9793489ceebb2f778a779632aa4375194f4b9e8c4"
 refs = "pxCurrentTCBs@0x66+0x6a xSchedulerRunning@0x8c+0x90"
 calls = "__assert_func@0x100"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 264
+lead = "411122c02a844ac0"
+body_sha256 = "0232bcdd36a844daef5388834acc37412fb9aa0ea281e68f581e10c9edf6f30a"
+refs = "pxCurrentTCBs@0xc+0x16 xSchedulerRunning@0x98+0x9c"
+calls = "__assert_func@0xca"
+
 [[function]]
 name = "vQueueDelete"
 
@@ -490,6 +601,13 @@ lead = "411106c001c10300"
 body_sha256 = "6b2f3b5d10fb27be0c94bb8ae1eb234348433afbf03f75bfd414512859b1b77d"
 calls = "__assert_func@0x30"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 50
+lead = "01e1b70600003700"
+body_sha256 = "4fe37086c62f2606316cbb50a40675bfb448d7638f9f8d4227a7b86eec9e9ed5"
+calls = "__assert_func@0x24"
+
 [[function]]
 name = "esp_event_post"
 
@@ -498,6 +616,12 @@ builds = "scan3,probe2,official,demo,probe_wifi_http,probe_wifi_conn,hle_probe"
 size = 42
 lead = "411106c02a88ba87"
 body_sha256 = "b4b558442dbe0d92d8c89165a2d3e53076a808f83a92a4d25dfee4a1a2d79387"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 32
+lead = "ba87370700002a88"
+body_sha256 = "8282f7878dc3e60a5b78f03fb6df11617344828acd01a966af5250727cdd9502"
 
 [[function]]
 name = "esp_read_mac"
@@ -516,6 +640,13 @@ lead = "016106c022c026c0"
 body_sha256 = "4ac6fa35ec7fef1fff225c99240ed7bf47f9fd7914728ab66689b94b035ca88f"
 calls = "esp_log@0x5e esp_log_timestamp@0x3e"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 396
+lead = "016106c022c026c0"
+body_sha256 = "0b276d640891cec0044f3b77e9afbc75daf6ff3ecdf525e0d7c6fb191baf7f0a"
+calls = "esp_log@0x2e esp_log_timestamp@0xe"
+
 [[function]]
 name = "esp_intr_alloc"
 
@@ -524,6 +655,12 @@ builds = "pk,pkgatt,scan3,probe2,official,demo,probe_wifi_http,probe_wifi_conn,p
 size = 22
 lead = "411106c0b6873a88"
 body_sha256 = "c0c1fa90fadb8886ef1f8ce15e62572ad562d344de59be98733463893132fee7"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 12
+lead = "b6873a8881463287"
+body_sha256 = "b8ec70ab23f5ec6524620c01a262a80197a8eb9921925139f6d17824eeda9293"
 
 [[function]]
 name = "esp_intr_free"
@@ -534,6 +671,13 @@ size = 20
 lead = "411106c001c10120"
 body_sha256 = "7c9e1c65bcdfea5d479d7088db596e99a0e94b094e27e68b5604a220ccedfdaa"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 250
+lead = "01c1411106c022c0"
+body_sha256 = "f4aebe9fb46b9bf698c93626120adb6ae8a1ff8c2620127168356f784b977a05"
+calls = "__assert_func@0x46"
+
 [[function]]
 name = "esp_log"
 
@@ -542,6 +686,12 @@ builds = "pk,pkgatt,scan3,probe2,official,demo,probe_wifi_http,probe_wifi_conn,p
 size = 68
 lead = "016126c0641022c0"
 body_sha256 = "8802aa40057152ebb406543c012642852320300d3df5addd855fda0aa2d218f8"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 64
+lead = "016122c0601806c0"
+body_sha256 = "67fb4d405d512ffbec077386ebac2710d2b75b685b2c22da8afef6dffd0668a6"
 
 [[function]]
 name = "esp_log_timestamp"
@@ -558,6 +708,12 @@ size = 84
 lead = "411106c0ef000000"
 body_sha256 = "05ee6a61e743f03ed84adab13d8cb5a087f5f58cd54e1ba20c891f2addb68b1a"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 74
+lead = "411106c022c06f00"
+body_sha256 = "f502019fa246d4f9dbc12a52b320fc6bb3c367a14c46bc4fe09cf1f3e3ef5a9e"
+
 [[function]]
 name = "heap_caps_malloc"
 
@@ -566,6 +722,12 @@ builds = "pk,pkgatt,scan3,probe2,official,demo,probe_wifi_http,probe_wifi_conn,p
 size = 52
 lead = "411106c022c026c0"
 body_sha256 = "6286b40991f8051e24921f8c5dcceb02f64f8737dd374e30ddb61bfca1b0e200"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 50
+lead = "411122c026c04ac0"
+body_sha256 = "b9a81439d81e8953cfa5f658de7c3b5d4d494d0787bc95081a13beaedd1b5265"
 
 [[function]]
 name = "heap_caps_free"
@@ -576,6 +738,13 @@ size = 104
 lead = "411106c0aa8501c1"
 body_sha256 = "160cd3edfe2b3503ef526b2d6748c7e5a919c80cb91074cf11b15103c89352cc"
 calls = "__assert_func@0x64"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 94
+lead = "01c1b7070000aa97"
+body_sha256 = "fc1c07eeeb8e6a19fb7fcd961b281491affd3afa2707bc07bfa12eb9756a49cf"
+calls = "__assert_func@0x40"
 
 [[function]]
 name = "esp_panic_handler"
@@ -592,6 +761,12 @@ size = 406
 lead = "011106c022c026c0"
 body_sha256 = "e9a9eb755742dfa9eb75931aae75941af2997811a8388344f4aac3db653280c6"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 424
+lead = "011122c04ac006c0"
+body_sha256 = "23b8cfaaf50e3edc4b088b45ac988ecacddf880aa72d006963fb35baf36329e0"
+
 [[function]]
 name = "abort"
 
@@ -606,6 +781,12 @@ builds = "pk,pkgatt,scan3,probe2,official,demo,probe_wifi_http,probe_wifi_conn,p
 size = 134
 lead = "016106c022c026c0"
 body_sha256 = "b47ab199ead12c8dc32bca3e7e72ee579514e0dc8bd3feffbbf484eac3a66ebd"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 128
+lead = "016122c060101300"
+body_sha256 = "4b1f4fa8363012eec4bb3fdbaa2745234ea931ee4b641d20f13cfd3a4da262b4"
 
 [[function]]
 name = "__assert_func"
@@ -622,6 +803,12 @@ size = 296
 lead = "0161232011002300"
 body_sha256 = "189bb3b67b6a0c7e924814b747e51897d4aba4cca0d65dede10af68eeb84abaf"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 314
+lead = "0161232031011300"
+body_sha256 = "4c1e25fb192a29e71620e79eb3f0f7559daffa00da083e46f8392a0776bb3c00"
+
 [[function]]
 name = "esp_phy_load_cal_data_from_nvs"
 
@@ -631,6 +818,13 @@ size = 120
 lead = "011106c022c026c0"
 body_sha256 = "6d1433c45e3f13652beb4c05835ab8e0e9a3c299983048fa6314eb5aa72161f0"
 calls = "esp_log@0x5c esp_log_timestamp@0x34"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 460
+lead = "01614ac02a893700"
+body_sha256 = "fa19a7cef8c88820d3488bf7e0b24d05bc667aa64478164fedabcd6fad15f502"
+calls = "esp_log@0x52 esp_log_timestamp@0x2a"
 
 [[function]]
 name = "xPortStartScheduler"
@@ -642,6 +836,13 @@ lead = "411106c0b7070000"
 body_sha256 = "d21b952aad6407c43087afab65d67af244d83d017dd206dd82096a985d9eff71"
 refs = "port_uxInterruptNesting@0x4+0x8 xIsrStackBottom@0x66+0x6a xIsrStackTop@0x5a+0x5e"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 88
+lead = "b707000041112300"
+body_sha256 = "7687cc62db0e6aa2c52d5bb05a9f580ef210e27a4adf5294b2607e288070df85"
+refs = "port_uxInterruptNesting@0x0+0x6 xIsrStackBottom@0x2e+0x38 xIsrStackTop@0x1e+0x26"
+
 [[function]]
 name = "call_start_cpu0"
 
@@ -652,6 +853,13 @@ lead = "011106c022c08547"
 body_sha256 = "afba7b6ece00f0b82e98d1cff4d5cf1e3f3236bd599726b1d006b8f669e7f46a"
 refs = "__global_pointer$@0x10+0x14"
 
+[[shape]]
+builds = "xiaozhi51"
+size = 244
+lead = "0111854706c022c0"
+body_sha256 = "7e0cc3d6c1fd852b447a5305f1b206e7bc9f1e40d2910c4f36e295393ade5092"
+refs = "__global_pointer$@0x2c+0x30"
+
 [[function]]
 name = "wifi_event_post"
 
@@ -661,6 +869,76 @@ size = 82
 lead = "b707000083a70700"
 body_sha256 = "a91c2540f1a8c16dab4d5b110f32a1e6706e12029dd2df7e4f12f33758bb6a23"
 refs = "WIFI_EVENT@0x14+0x1c"
+
+[[function]]
+name = "esp_bt_sleep_enable"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 54
+lead = "b707000083a60700"
+body_sha256 = "04a8a05099e6a847611f498743994cb53c28ff14ad0530f097044d04dab1b8e3"
+refs = "btdm_controller_status@0x0+0x4"
+
+[[function]]
+name = "esp_bt_sleep_disable"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 56
+lead = "b707000083a60700"
+body_sha256 = "69e626c62b3838e6efa56fa75cfdd001708fec4295ee2b16b24ffc048775766b"
+refs = "btdm_controller_status@0x0+0x4"
+
+[[function]]
+name = "esp_wifi_set_ps"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 88
+lead = "411126c006c022c0"
+body_sha256 = "ab3e492905cbf5f8c233d93b56bd10c7b844f75745ce223744f604dfbf07c610"
+calls = "wifi_init_completed@0xa"
+
+[[function]]
+name = "esp_wifi_scan_get_ap_record"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 120
+lead = "411122c006c02a84"
+body_sha256 = "733fb90f34374a81707a60d0aac2b452e5b58a221938ea8ca9a37ebb5e588e75"
+calls = "wifi_init_completed@0x8"
+
+[[function]]
+name = "esp_wifi_clear_ap_list"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 90
+lead = "411106c0ef000000"
+body_sha256 = "3df0b4bde1c9bed683dfe044ddd4ba3298d9960b6c14c485c7e59282fb6421ab"
+calls = "wifi_init_completed@0x4"
+
+[[function]]
+name = "esp_wifi_sta_get_ap_info"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 98
+lead = "411122c006c02a84"
+body_sha256 = "e748a7591ebfecb677c34298725ad9d1fa07c0d78e26f1a12eddd0ba5394f97c"
+calls = "wifi_init_completed@0x8"
+
+[[function]]
+name = "esp_netif_receive"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 82
+lead = "83470500016122c0"
+body_sha256 = "ec168dfb303a7930dbd678ab3c46235b2e9c5c508873e94e3ee3aff6d63cc862"
+calls = "esp_event_post@0x32"
 
 [[function]]
 name = "esp_event_post_wrapper"
@@ -700,6 +978,14 @@ lead = "411106c022c06f00"
 body_sha256 = "6047cefe32262d715d214feac901779b551db001a700eb4c2a94955631350cac"
 refs = "s_wifi_inited@0x5c+0x60"
 calls = "esp_log@0x40 esp_log_timestamp@0x20 esp_wifi_deinit_internal@0x4c esp_wifi_get_user_init_flag_internal@0x6 esp_wifi_internal_reg_rxcb@0x10"
+
+[[shape]]
+builds = "xiaozhi51"
+size = 222
+lead = "411106c022c026c0"
+body_sha256 = "0a05651b5b83ae08b5c2e4b21f7ba90d1ea9070efe3aec246dd4faceeb1b1097"
+refs = "s_wifi_inited@0xd4+0xd8"
+calls = "esp_log@0x30 esp_log_timestamp@0xe esp_wifi_deinit_internal@0x7a esp_wifi_get_user_init_flag_internal@0x8 esp_wifi_internal_reg_rxcb@0x48"
 
 [[function]]
 name = "esp_wifi_get_user_init_flag_internal"
