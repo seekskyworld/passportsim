@@ -7,6 +7,7 @@ import * as audio from "../../panels/audio";
 import { attempt } from "../../controllers";
 import type { Translate } from "../../i18n";
 import { Action, Actions, ErrorLine, Field, Note, NumberInput, Readout, Select, TextInput, fieldId } from "../controls";
+import { MicButton } from "../MicButton";
 import { usePage, useStore, useT } from "../hooks";
 
 export function outputText(t: Translate, report: audio.AudioOutput | null): string {
@@ -45,6 +46,8 @@ export function AudioCard() {
   const update = (patch: Partial<audio.AudioState>) => {
     state.current = { ...state.current, ...patch };
     setSource(state.current.source);
+    if (state.current.source === "live") return;
+    page.mic.stop();
     void attempt(() => page.ctx.client.call("mic_set", audio.toArgs(state.current))).then((done) => {
       setError(done.ok ? null : done.error);
     });
@@ -74,6 +77,7 @@ export function AudioCard() {
           value={source}
         />
       </Field>
+      {source === "live" && <MicButton />}
       <div className="flex flex-col gap-3" hidden={source !== "tone"}>
         <Field hint="Hz" id={id("tone")} label={t("audio.tone")}>
           <NumberInput id={id("tone")} max={audio.TONE_RANGE.max} min={audio.TONE_RANGE.min} onCommit={(toneHz) => update({ toneHz })} value={state.current.toneHz} />

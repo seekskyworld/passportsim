@@ -17,6 +17,7 @@ import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { cn } from "../../ui/lib/utils";
 import { Spinner } from "../../ui/spinner";
+import { startCloud, XIAOZHI } from "../xiaozhi";
 import { attempt } from "../controllers";
 import { downloadText } from "../download";
 import { dropFromFiles } from "../drop";
@@ -25,6 +26,7 @@ import { DEMO_IMAGE, FLASH_SIZE_BYTES, humanSize } from "../load";
 import { runsNothing, type LoaderMessage } from "../loader";
 import { PLAY_FORMAT, PLAY_HOST, playPageUrl, type PlayFault, type PlayRefFault } from "../play";
 import { INPUT_INNER, INPUT_SHELL } from "./controls";
+import { MicButton } from "./MicButton";
 import { HistoryDialog } from "./History";
 import { usePage, useStore, useT } from "./hooks";
 import { ElfHint } from "./notices";
@@ -237,22 +239,61 @@ function ShotNotice() {
 function VirtualSetup() {
   const page = usePage();
   const t = useT();
-  const [status, setStatus] = useState<"idle" | "pending" | "sent" | "failed">("idle");
-  async function connect() {
+  const cloud = useStore(page.cloud);
+  const [status, setStatus] = useState<"idle" | "pending" | "sent" | "failed" | "relayError">("idle");
+  const busy = status === "pending";
+  async function connect(online: boolean) {
+    const generation = page.generation.get();
+    const current = () => generation === page.generation.get() && page.loader.store.get().state === "loaded";
+    const enable = async (on: boolean) => {
+      if (generation !== page.generation.get()) return;
+      if (!on) page.actions.cloudRelay(null);
+      await page.ctx.client.call("net_http", on ? { op: "bridge", port: 443, host_port: 17443 } : { op: "unbridge" });
+      if (generation !== page.generation.get()) return;
+      if (on) page.actions.cloudRelay(4173);
+      page.cloud.set(on ? "on" : "off");
+    };
+    if (cloud === "on") {
+      setStatus("pending");
+      const result = await attempt(() => enable(false));
+      setStatus(result.ok ? "idle" : "relayError");
+      return;
+    }
+    if (online && (cloud !== "off" || !page.ctx.confirm(t("lab.consent")))) return;
     setStatus("pending");
-    const result = await attempt(() => page.ctx.client.call("wifi_ap", {
-      ssid: "PassportSim-Lab", bssid: "02:00:00:72:00:01", rssi: -43, channel: 1, auth: "open",
-    }));
-    setStatus(result.ok ? "sent" : "failed");
+    let sending = false;
+    const setup = async () => {
+      if (!current()) throw Error("firmware changed");
+      sending = true;
+      await page.ctx.client.call("wifi_ap", {
+        ssid: "PassportSim-Lab", bssid: "02:00:00:72:00:01", rssi: -43, channel: 1, auth: "open",
+      });
+    };
+    const ready = async () => {
+      if (!current()) throw Error("firmware changed");
+      const reply = await (page.ctx.reader ?? page.ctx.client).call("net_http", { op: "status" });
+      return (reply.json as { lan?: { bridge?: { relay_ready?: boolean } } } | null)?.lan?.bridge?.relay_ready === true;
+    };
+    const result = await attempt(() => online ? startCloud({enable, ready, setup}) : setup());
+    setStatus(result.ok ? "sent" : sending ? "failed" : "relayError");
   }
   return (
     <div className="flex flex-col items-start gap-1.5 text-sm">
       <p>{t("lab.hint")}</p>
-      <Button data-action="wifi-lab" disabled={status === "pending"} size="sm" onClick={() => void connect()}>
-        {t("lab.connect")}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button data-action="wifi-lab" disabled={busy || cloud === "on" || status === "sent"} size="sm" onClick={() => void connect(false)}>
+          {t("lab.connect")}
+        </Button>
+        <MicButton />
+        {cloud !== "unavailable" && cloud !== "lost" && (
+          <Button data-action="wifi-cloud" disabled={busy || (cloud === "off" && status === "sent")} size="sm" variant="outline" onClick={() => void connect(true)}>
+            {t(cloud === "on" ? "lab.disconnect" : "lab.cloud")}
+          </Button>
+        )}
+      </div>
       {status === "failed" && <p role="alert">{t("lab.retry")}</p>}
-      {status === "sent" && <p role="status">{t("lab.sent")}</p>}
+      {(status === "relayError" || cloud === "lost") && <p role="alert">{t("lab.unavailable")}</p>}
+      {status === "sent" && cloud !== "lost" && <p role="status">{t(cloud === "on" ? "lab.online" : "lab.sent")}</p>}
     </div>
   );
 }
@@ -365,7 +406,7 @@ export function Firmware() {
       {text}
     </p>
   );
-  const setup = loader.state === "loaded" && loader.image === "play-72-r8159" ? <VirtualSetup /> : null;
+  const setup = loader.state === "loaded" && loader.image === XIAOZHI ? <VirtualSetup /> : null;
   const root = {
     "aria-label": t("firmware.title"),
     "data-loader": "",

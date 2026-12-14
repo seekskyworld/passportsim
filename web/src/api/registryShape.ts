@@ -37,6 +37,7 @@ export const REGISTRY_SHAPE: Readonly<Record<CommandName, RegistryShape>> = {
   ble_connect: { registered: true, positional: ["addr"], scenarioStep: "ble.connect" },
   ble_gatt: { registered: true, positional: ["op"], scenarioStep: "ble.gatt" },
   // `net_http` is registered too, but the UI does not drive it.
+  net_http: { registered: true, positional: [], scenarioStep: "net.http" },
   wifi_ap: { registered: true, positional: [], scenarioStep: "wifi.ap" },
   net_capture: { registered: true, positional: [], scenarioStep: "net.capture" },
 };

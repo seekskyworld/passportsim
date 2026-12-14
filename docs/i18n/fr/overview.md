@@ -58,8 +58,7 @@ versionné.
 ## La page web
 
 Le cœur est compilé en WebAssembly et tourne dans un Web Worker avec l'écran, le son et la console
-série de la carte, en temps réel. La page n'envoie que des requêtes GET pour ses propres fichiers :
-firmwares, instantanés, captures d'écran et historique des firmwares restent dans le navigateur.
+série de la carte, en temps réel. Le serveur local peut télécharger des jeux et, sur demande, relayer le trafic TLS d’activation de XiaoZhi. Les firmwares, instantanés, captures d'écran et historique des firmwares restent dans le navigateur.
 Elle peut être servie par `passportsim serve`, par `just run` ou comme site statique
 ([deploy-cloudflare.md](deploy-cloudflare.md)).
 
@@ -72,13 +71,13 @@ Elle peut être servie par `passportsim serve`, par `just run` ou comme site sta
 - **Le monde radio est virtuel.** Le Bluetooth dialogue avec une centrale virtuelle intégrée, jamais
   avec un vrai téléphone ; l'appairage, l'advertising étendu et un firmware jouant le rôle de
   centrale ne sont pas pris en charge. Le Wi-Fi rejoint en station des points d'accès scriptés,
-  ouverts ou WPA2-PSK, sans internet. Le SoftAP se limite à la [configuration hors ligne de XiaoZhi](../../xiaozhi.md). Un pont de ports vers des
+  ouverts ou WPA2-PSK, hors ligne par défaut. Le SoftAP se limite à la [configuration hors ligne de XiaoZhi](../../xiaozhi.md). Un pont de ports vers des
   services de votre ordinateur ne fonctionne qu'avec le démon natif.
 - **La batterie ne se charge ni ne se décharge d'elle-même.** Son niveau ne change que lorsque vous
   le réglez.
 - **Le timing est approché par défaut.** Le profil `fast` par défaut termine les opérations
   matérielles instantanément. Le profil calibré `device` (`--profile device` en ligne de commande,
-  absent de la page web) est proche de la carte, sans être exact au cycle près.
+  activé sur le web pour la révision 8159 du jeu 72) est proche de la carte, sans être exact au cycle près.
 - **Les instantanés web restent dans la page.** Les instantanés et l'historique de retour arrière
   (20 points, un toutes les 2 secondes) vivent dans la mémoire de la page et ne peuvent pas être
   exportés ; la ligne de commande dispose de `snapshot export`.

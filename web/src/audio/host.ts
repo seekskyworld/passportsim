@@ -258,8 +258,14 @@ export class AudioHost {
     if (tracks.length === 0) {
       return { ok: false, reason: "no-device", message: "the granted stream has no audio track" };
     }
-    const source = this.context.createMediaStreamSource(stream);
-    source.connect(this.capture);
+    let source: SourceNodeLike;
+    try {
+      source = this.context.createMediaStreamSource(stream);
+      source.connect(this.capture);
+    } catch (error) {
+      for (const track of tracks) track.stop();
+      return { ok: false, ...refusalOf(error) };
+    }
     this.mic = { source, tracks };
     for (const track of tracks) {
       track.addEventListener("ended", () => {

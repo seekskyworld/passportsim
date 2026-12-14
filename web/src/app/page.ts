@@ -1,6 +1,9 @@
 // The page: the one module that wires the React views (`view/`) to the Worker protocol
 // (`web/src/worker/worker.ts`), so every other module is testable without a DOM or a Worker.
 
+import { LiveMic, type MicHost } from "./liveMic";
+import { sha256Hex } from "./play";
+import { XIAOZHI, xiaozhiSeed } from "./xiaozhi";
 import { CommandClient, type CommandTransport } from "../api/client";
 import type { ClockArgs, CommandName, SerialChannel, WebCommands } from "../api/commands";
 import { defaultShell, type Shell } from "../api/argv";
@@ -57,6 +60,7 @@ import { renderApp } from "./view/App";
 
 /** What the page needs from its host, so a test can supply all of it. */
 export interface PageDeps {
+  readonly micHost?: () => MicHost | null;
   readonly mount: HTMLElement;
   readonly transport: CommandTransport;
   /**
@@ -143,6 +147,8 @@ export interface Highlight {
 }
 
 export interface PageModel {
+  readonly mic: LiveMic;
+  readonly cloud: Store<"unavailable" | "off" | "on" | "lost">;
   readonly preview: Store<string | null>;
   readonly ctx: CardContext;
   readonly prefs: Store<Prefs>;
@@ -179,6 +185,7 @@ export interface PageModel {
 
 /** What the views' controls do. Each device and transport action is a registry command. */
 export interface PageActions {
+  cloudRelay(port: number | null): void;
   run(): void;
   pause(): void;
   step(): void;
@@ -276,6 +283,8 @@ export function createPage(deps: PageDeps): Page {
   const reader = new CommandClient(deps.transport);
   const ctx: CardContext = { client, reader, confirm: deps.confirm };
 
+  const mic = new LiveMic(deps.micHost ?? (() => null), (on) => deps.toWorker({ type: on ? "micStart" : "micEnd" }));
+  const cloud = new Store<"unavailable" | "off" | "on" | "lost">("unavailable");
   const storage = safeStorage(deps.storage ?? (() => null));
   const search = deps.search ?? "";
   const prefs = new Store<Prefs>({
@@ -442,17 +451,21 @@ export function createPage(deps: PageDeps): Page {
    * post, so every later call reaches the new machine; a refused boot rejects.
    */
   const bootMachine = async (name: string, assets: LoadedImage["assets"] | null): Promise<void> => {
+    mic.stop();
     await client.tryCall("clock", { op: "pause" });
     running = false;
     machine += 1;
     holds.clear();
+    const verified = name === XIAOZHI && assets?.length === 1 && assets[0] &&
+      await sha256Hex(assets[0].bytes) === "bf7418b79dab9c7f6c4fb7c0340cbffd3d85afcf29156ca682e023de2f02cfdf";
+    cloud.set(verified && globalThis.location?.origin === "http://127.0.0.1:4173" ? "off" : "unavailable");
     const token = `load-${machine}`;
     deps.toWorker({ type: "mode", mode: { kind: "Paused" } });
     const ports = deps.audioPorts?.() ?? null;
     deps.toWorker(
       {
         type: "boot",
-        config: JSON.stringify({ fw: name }),
+        config: JSON.stringify(name === XIAOZHI ? { fw: name, seed: xiaozhiSeed(storage), profile: "device" } : { fw: name }),
         // No assets is the bundled demo, which the Worker fetches by its `fw` name.
         ...(assets === null ? {} : { assets: assets.map((asset) => ({ kind: asset.kind, bytes: asset.bytes })) }),
         token,
@@ -647,6 +660,7 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const actions: PageActions = {
+    cloudRelay: (port) => deps.toWorker({ type: "cloudRelay", port }),
     // Every control calls a registry command, so the UI journal equals an agent's. The Worker's
     // mode follows the accepted command rather than preceding it.
     run: () => {
@@ -762,6 +776,8 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const model: PageModel = {
+    mic,
+    cloud,
     preview: new Store(new URLSearchParams(search).get("install")),
     ctx,
     prefs,
@@ -926,9 +942,11 @@ export function createPage(deps: PageDeps): Page {
       repaintStats();
     },
     stopped(code, json) {
+      mic.stop();
       showStop(parseStop(code, json));
     },
     fatal(message, code) {
+      mic.stop();
       showStop(coreErrorStop(message, code));
     },
     audioOutput(report) {

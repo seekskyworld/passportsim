@@ -104,6 +104,7 @@ export type ToWorker =
   /** `detach` lets a pause end the live microphone first; without it such a pause is refused with `E_LEASE`. */
   | { readonly type: "mode"; readonly mode: PacingMode; readonly detach?: boolean }
   /** The live microphone connected: capture is journaled and pacing is pinned to `Wall { rate: 1 }`. */
+  | { readonly type: "cloudRelay"; readonly port: number | null }
   | { readonly type: "micStart" }
   | { readonly type: "micEnd" }
   | { readonly type: "button"; readonly id: ButtonId; readonly down: boolean }
@@ -161,6 +162,7 @@ export type FromWorker =
       readonly turn?: "wait-async" | "message-channel";
       readonly audio?: AudioStatsMessage;
     }
+  | { readonly type: "cloudLost" }
   | { readonly type: "stopped"; readonly stop: number; readonly json: string | null }
   | { readonly type: "call"; readonly id: number; readonly ok?: string; readonly err?: string }
   /** The exported journal as JSON (`"null"` with no machine), or `err`, a refusal's `ApiError` body. */
@@ -289,6 +291,7 @@ export function startWorker(
    * the machine, and the next machine's Wi-Fi bridge uses the same carrier.
    */
   let daemonPort: number | null = null;
+  let cloudPort: number | null = null;
   let relay: RelayClient | null = null;
   /** The carrier's position in the machine's outbound window; `null` before its first look. */
   let relayCursor: string | null = null;
@@ -410,7 +413,8 @@ export function startWorker(
    * {@link RELAY_IDLE_POLL_MS}.
    */
   const pumpRelay = () => {
-    if (!session || daemonPort === null) {
+    const relayPort = cloudPort ?? daemonPort;
+    if (!session || relayPort === null) {
       return;
     }
     const hostMs = performance.now();
@@ -435,7 +439,8 @@ export function startWorker(
       });
       return;
     }
-    if (!bridge.attached) {
+    const cloudRoute = bridge.routes.length === 1 && bridge.routes[0]?.port === 443 && bridge.routes[0].hostPort === 17443;
+    if (!bridge.attached || (cloudPort !== null && !cloudRoute)) {
       if (relay) {
         relay.close();
         relay = null;
@@ -448,9 +453,20 @@ export function startWorker(
       // The first look: packets already in the window predate this carrier and belong to no server,
       // so the cursor starts at the window's end (`relay_wisp::tick`).
       relay = new RelayClient({
-        port: daemonPort,
+        port: relayPort,
         routes: bridge.routes,
-        onError: (reason) => post({ type: "error", message: `the Wi-Fi relay ended: ${reason}` }),
+        onError: (reason) => {
+          if (cloudPort === null) {
+            post({ type: "error", message: `the Wi-Fi relay ended: ${reason}` });
+            return;
+          }
+          relay?.close();
+          relay = null;
+          relayCursor = null;
+          cloudPort = null;
+          session?.noteLiveBridge(false);
+          post({ type: "cloudLost" });
+        },
       });
       relay.connect();
       relayCursor = bridge.cursor;
@@ -466,6 +482,7 @@ export function startWorker(
   const teardown = () => {
     attach?.close();
     attach = null;
+    cloudPort = null;
     relay?.close();
     relay = null;
     relayCursor = null;
@@ -744,6 +761,15 @@ export function startWorker(
               break;
             }
             pumpLoop();
+            break;
+          }
+          case "cloudRelay": {
+            relay?.close();
+            relay = null;
+            relayCursor = null;
+            relayPolledMs = Number.NEGATIVE_INFINITY;
+            session?.noteLiveBridge(false);
+            cloudPort = message.port;
             break;
           }
           case "micStart":

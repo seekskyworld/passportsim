@@ -28,6 +28,7 @@ import type { BleScanArgs, BleScanResult } from "../gen/commands/ble_scan";
 import type { BleConnectArgs, BleConnectResult } from "../gen/commands/ble_connect";
 import type { BleGattArgs, BleGattResult } from "../gen/commands/ble_gatt";
 // `net_capture` takes an `op`, not `start|stop`: the capture is always-on module state.
+import type { NetHttpArgs, NetHttpResult } from "../gen/commands/net_http";
 import type { WifiApArgs, WifiApResult } from "../gen/commands/wifi_ap";
 import type { NetCaptureArgs, NetCaptureResult } from "../gen/commands/net_capture";
 
@@ -41,7 +42,7 @@ export type { NfcTagResult, NfcTapResult };
 export type { PowerArgs, PowerResult, UsbArgs, UsbResult };
 export type { BleScanArgs, BleScanResult, BleConnectArgs, BleConnectResult };
 export type { BleGattArgs, BleGattResult };
-export type { WifiApArgs, WifiApResult, NetCaptureArgs, NetCaptureResult };
+export type { NetHttpArgs, NetHttpResult, WifiApArgs, WifiApResult, NetCaptureArgs, NetCaptureResult };
 
 export type ButtonName = "up" | "ok" | "down";
 
@@ -97,6 +98,7 @@ export interface WebCommands {
   nfc_tap: { args: NfcTapArgs; result: NfcTapResult };
   power: { args: PowerArgs; result: PowerResult };
   usb: { args: UsbArgs; result: UsbResult };
+  net_http: { args: NetHttpArgs; result: NetHttpResult };
   wifi_ap: { args: WifiApArgs; result: WifiApResult };
   net_capture: { args: NetCaptureArgs; result: NetCaptureResult };
   ble_scan: { args: BleScanArgs; result: BleScanResult };
@@ -133,6 +135,7 @@ export const COMMAND_GROUP: Readonly<
   ui: "core",
   audio_capture: "audio",
   mic_set: "audio",
+  net_http: "radio",
   wifi_ap: "radio",
   net_capture: "radio",
   ble_scan: "radio",

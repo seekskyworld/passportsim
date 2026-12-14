@@ -23,7 +23,7 @@
 
 </div>
 
-本分支支持[拖入玩法链接、确认加载和 Key Check 按键调试](../../../examples/key-check/README.md)，可用[小智 AI 玩法 72 测试离线配网](../../xiaozhi.md)。
+本分支支持[拖入玩法链接、确认加载和 Key Check 按键调试](../../../examples/key-check/README.md)，可用[小智 AI 玩法 72 测试配网、麦克风和激活通道](../../xiaozhi.md)。
 
 ## 能做什么
 

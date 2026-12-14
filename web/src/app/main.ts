@@ -94,6 +94,7 @@ export function start(): Page {
     mount,
     transport,
     toWorker,
+    micHost: () => audioHost,
     audioPorts: () => audioHost?.workerPorts() ?? null,
     // Both halves are empty in the browser: snapshots go through the registry, and the panel lives
     // in the Worker behind a transferred canvas.
@@ -135,6 +136,7 @@ export function start(): Page {
     history: () => openIndexedDb(globalThis.indexedDB),
   });
 
+  window.addEventListener("pagehide", () => page.model.mic.stop());
   window.addEventListener("resize", () => {
     page.resize();
   });
@@ -231,6 +233,12 @@ export function start(): Page {
           message.token,
         );
         break;
+      case "cloudLost":
+        if (page.model.cloud.get() === "on") {
+          page.model.cloud.set("lost");
+          void page.client.tryCall("net_http", { op: "unbridge" });
+        }
+        break;
       case "error":
         page.workerError(message.code ? `${message.code}: ${message.message}` : message.message, message.token);
         break;
@@ -272,7 +280,7 @@ export function start(): Page {
   // The demo boots after the audio path opens, because the Worker's channel ends travel in `boot`.
   void Promise.all([
     openAudio(() => {
-      link.postMessage({ type: "micEnd" });
+      page.model.mic.stop();
     }),
     demoServed(),
   ]).then(([opened, demo]) => {

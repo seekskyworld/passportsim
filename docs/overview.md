@@ -54,7 +54,7 @@ pixel for pixel, with a committed golden recorded on macOS.
 ## The browser page
 
 The core compiles to WebAssembly and runs in a Web Worker with the board's screen, audio and serial
-console, in real time. The page sends nothing but GET requests for its own files: firmware,
+console, in real time. The local preview server supports play downloads and an opt-in TLS relay for XiaoZhi activation. Firmware,
 snapshots, screenshots and the firmware history stay in the browser. It can be served by
 `passportsim serve`, by `just run`, or as a static site ([deploy-cloudflare.md](deploy-cloudflare.md)).
 
@@ -65,12 +65,12 @@ snapshots, screenshots and the firmware history stay in the browser. It can be s
   Without the app's ELF, a radio binds only if every function it hooks is found in the image.
 - **The radio world is virtual.** Bluetooth talks to a built-in virtual central, never a real
   phone; pairing, extended advertising and firmware acting as a central are not supported. Wi-Fi
-  joins scripted open or WPA2-PSK access points as a station, with no internet. SoftAP supports only
-  [offline XiaoZhi setup](xiaozhi.md). A port bridge to services on your computer works only with the native daemon.
+  joins scripted open or WPA2-PSK access points as a station, offline by default. SoftAP supports only
+  [XiaoZhi setup](xiaozhi.md). A port bridge to services on your computer works only with the native daemon.
 - **The battery does not charge or drain by itself.** Its level changes only when you set it.
 - **Timing is approximate by default.** The default `fast` profile completes hardware operations
-  at once. The calibrated `device` profile (`--profile device` on the command line, not offered
-  on the web page) is close to the board, not cycle-exact.
+  at once. The calibrated `device` profile (`--profile device` on the command line and enabled
+  for play 72 revision 8159 on the web) is close to the board, not cycle-exact.
 - **Web snapshots stay in the page.** Snapshots and the rewind history (20 points, one every 2
   seconds) live in page memory and cannot be exported; the command line has `snapshot export`.
 - **Some blocks only store what they are written.** RMT, TWAI, UHCI, HMAC, the digital signature

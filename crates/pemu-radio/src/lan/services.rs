@@ -77,6 +77,12 @@ const CLASS_IN: u16 = 1;
 /// drops. A non-`A` question for a zone name gets an empty `NOERROR`, a name outside it
 /// `NXDOMAIN`.
 pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
+    dns_for_route(query, false)
+}
+
+/// The optional local XiaoZhi carrier handles only the OTA service. The
+/// simulated resolver never sends a DNS question to the host.
+pub(super) fn dns_for_route(query: &[u8], cloud: bool) -> Option<Vec<u8>> {
     if query.len() < 12 {
         return None;
     }
@@ -106,7 +112,12 @@ pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
     let qclass = u16::from_be_bytes([*query.get(at + 2)?, *query.get(at + 3)?]);
     let question_end = at + 4;
     let name = labels.join(".");
-    let found = ZONE.iter().find(|(n, _)| *n == name).map(|(_, ip)| *ip);
+    let cloud_name = cloud && name == "api.tenclass.net";
+    let found = if cloud_name {
+        Some(GATEWAY_IP)
+    } else {
+        ZONE.iter().find(|(n, _)| *n == name).map(|(_, ip)| *ip)
+    };
     let rd = flags & 0x0100;
     let (rcode, answer) = match found {
         None => (NXDOMAIN, None),
@@ -129,7 +140,8 @@ pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
         out.extend_from_slice(&0xC00Cu16.to_be_bytes());
         out.extend_from_slice(&TYPE_A.to_be_bytes());
         out.extend_from_slice(&CLASS_IN.to_be_bytes());
-        out.extend_from_slice(&ZONE_TTL.to_be_bytes());
+        let ttl = if cloud_name { 0 } else { ZONE_TTL };
+        out.extend_from_slice(&ttl.to_be_bytes());
         out.extend_from_slice(&4u16.to_be_bytes());
         out.extend_from_slice(&ip);
     }

@@ -263,7 +263,15 @@ impl Lan {
                 match urepr.dst_port {
                     smoltcp::wire::DHCP_SERVER_PORT => self.dhcp(now_us, udp.payload()),
                     services::DNS_PORT if to_gateway => {
-                        let answer = services::dns_answer(udp.payload())?;
+                        let cloud = self.bridge.attached
+                            && matches!(
+                                self.bridge.routes.as_slice(),
+                                [pemu_core::input::NetRoute {
+                                    port: 443,
+                                    host_port: 17443
+                                }]
+                            );
+                        let answer = services::dns_for_route(udp.payload(), cloud)?;
                         self.counters.dns_answers += 1;
                         let datagram = udp_datagram(
                             GATEWAY_IP,
@@ -1233,6 +1241,50 @@ mod tests {
                 data: b"ping"
             }
         );
+    }
+
+    #[test]
+    fn xiaozhi_dns_requires_the_dedicated_live_route() {
+        use pemu_core::input::NetRoute;
+        fn answer(lan: &mut Lan, name: &str) -> Vec<u8> {
+            let mut q = vec![0xAB, 0xCD, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+            for label in name.split('.') {
+                q.push(label.len() as u8);
+                q.extend_from_slice(label.as_bytes());
+            }
+            q.extend_from_slice(&[0, 0, 1, 0, 1]);
+            let udp = udp_datagram(POOL_START, GATEWAY_IP, 5353, services::DNS_PORT, &q);
+            let frame = from_sta(
+                GATEWAY_MAC,
+                EthernetProtocol::Ipv4,
+                &sta_ipv4(POOL_START, GATEWAY_IP, IpProtocol::Udp, &udp),
+            );
+            let out = lan.input(0, &frame);
+            let eth = EthernetFrame::new_checked(&out[0][..]).unwrap();
+            let ip = Ipv4Packet::new_checked(eth.payload()).unwrap();
+            UdpPacket::new_checked(ip.payload())
+                .unwrap()
+                .payload()
+                .to_vec()
+        }
+        let mut lan = Lan::default();
+        let name = "api.tenclass.net";
+        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
+        lan.bridge_attach(&[NetRoute {
+            port: 443,
+            host_port: 443,
+        }]);
+        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
+        lan.bridge_attach(&[NetRoute {
+            port: 443,
+            host_port: 17443,
+        }]);
+        let a = answer(&mut lan, name);
+        assert_eq!(a[3] & 15, 0);
+        assert_eq!(&a[a.len() - 4..], &GATEWAY_IP);
+        assert_eq!(answer(&mut lan, "other.tenclass.net")[3] & 15, 3);
+        lan.bridge_detach();
+        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
     }
 
     #[test]
