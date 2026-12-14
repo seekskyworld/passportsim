@@ -314,6 +314,11 @@ impl Battery {
         !self.usb_5v && self.terminal_mv() < self.cfg.cutoff_mv
     }
 
+    /// A firmware replacement restarts virtual time, not the physical cell.
+    pub fn restart_clock(&mut self) {
+        self.updated = VTime(0);
+    }
+
     pub fn updated(&self) -> VTime {
         self.updated
     }

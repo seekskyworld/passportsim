@@ -103,7 +103,7 @@ for (const mode of ["simple", "advanced"] as const) {
       await settleUntil(() => boots(mounted).length > before);
       expect(urls).toEqual(["https://passportsim.test/play-site/api/plays/id/1039", "https://passportsim.test/play-site/api/download/community/community-b6eb4756"]);
       const boot = boots(mounted).at(-1);
-      expect(JSON.parse(boot?.config ?? "{}")).toEqual({ fw: "play-1039-r2347" });
+      expect(JSON.parse(boot?.config ?? "{}")).toEqual({ fw: "play-1039-r2347", profile: "device", seed: expect.any(Number), board_session: true });
       expect(boot?.assets?.map((asset) => asset.bytes.length)).toEqual([bytes.length]);
       expect(loaderState(mounted.mount)).toBe("loading");
       expect(mounted.mount.querySelector("[data-play-page]")).toBeNull();

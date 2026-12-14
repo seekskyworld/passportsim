@@ -6,6 +6,7 @@
 //! |---|---|---|
 //! | `fw` | string | the firmware display name; the image arrives through `pemu_load` |
 //! | `label` | string | the session label `status` shows |
+//! | `board_session` | bool | Standard retail battery and board retention in the same worker |
 //! | `seed` | integer | `MachineConfig::seed` |
 //! | `profile` | `"fast"` or `"device"` | `MachineConfig::profile` |
 //! | `poll_ff` | bool | `MachineConfig::poll_ff` |
@@ -28,6 +29,8 @@ use serde_json::{Map, Value};
 #[derive(Clone, Default)]
 pub struct WasmConfig {
     pub machine: MachineConfig,
+    /// Carry the simulated board between firmware loads in a single browser worker.
+    pub board_session: bool,
     /// `Machine::set_executor`, when given.
     pub executor: Option<Executor>,
     /// `Machine::set_max_slice`, when given.
@@ -39,7 +42,8 @@ pub struct WasmConfig {
 }
 
 /// Every key [`parse`] accepts.
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 13] = [
+    "board_session",
     "fw",
     "label",
     "seed",
@@ -88,6 +92,7 @@ pub fn parse(bytes: &[u8]) -> Result<WasmConfig, String> {
         match key.as_str() {
             "fw" => out.fw = want_str(key, value)?.to_string(),
             "label" => out.label = want_str(key, value)?.to_string(),
+            "board_session" => out.board_session = want_bool(key, value)?,
             "seed" => out.machine.seed = want_u64(key, value)?,
             "profile" => {
                 // The same parser as the `profile` argument of `start`.
@@ -149,6 +154,11 @@ pub fn parse(bytes: &[u8]) -> Result<WasmConfig, String> {
             }
         }
     }
+    if out.board_session {
+        // FoloToy lists the Standard battery at 500 mAh. The gauge's BSP
+        // profile is separate and retains the bytes used by firmware.
+        out.machine.board.battery_capacity_mah = 500;
+    }
     Ok(out)
 }
 
@@ -174,6 +184,16 @@ fn hang(value: &Value) -> Result<HangCfg, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retail_session_uses_the_rated_capacity_without_changing_standalone_runs() {
+        let retail = parse(br#"{"board_session":true,"profile":"device"}"#).unwrap();
+        assert_eq!(retail.machine.board.battery_capacity_mah, 500);
+        assert_eq!(
+            parse(b"{}").unwrap().machine.board.battery_capacity_mah,
+            MachineConfig::default().board.battery_capacity_mah
+        );
+    }
 
     #[test]
     fn empty_bytes_are_the_default_configuration() {

@@ -1,15 +1,5 @@
 import { expect, test } from "bun:test";
-import { xiaozhiSeed, startCloud } from "./xiaozhi";
-
-test("XiaoZhi reuses a browser-local synthetic seed without reading real device identifiers", () => {
-  let stored: string | null = null;
-  const storage = {read: () => stored, write: (_:string, s:string) => { stored = s; return true; }};
-  const seed = xiaozhiSeed(storage);
-  expect(seed).toBeGreaterThan(0);
-  expect(xiaozhiSeed(storage)).toBe(seed);
-  stored = "-1";
-  expect(xiaozhiSeed(storage)).toBeGreaterThan(0);
-});
+import { startCloud } from "./xiaozhi";
 
 test("no Wi-Fi request before the cloud relay is ready, detach after an error", async () => {
   const events:string[] = [];

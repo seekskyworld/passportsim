@@ -159,6 +159,15 @@ impl Cw2017 {
         }
     }
 
+    /// End the old bus transaction and rebase the gauge onto a fresh MCU clock.
+    /// An unfinished conversion starts its settling window again.
+    pub fn restart_clock(&mut self) {
+        self.phase = Phase::Idle;
+        self.updated = VTime(0);
+        self.compute_start =
+            (self.state == ConfigState::Computing && !self.computed).then_some(VTime(0));
+    }
+
     pub fn pointer(&self) -> u8 {
         self.pointer
     }

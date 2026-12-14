@@ -50,6 +50,60 @@ use crate::wiring_counts::WiringCounts;
 mod api;
 mod bus;
 mod input;
+
+/// Parts that stay on the desk when a new firmware replaces the MCU flash.
+/// No guest RAM, eFuses, radio sessions, access tokens or host handles.
+#[derive(Clone)]
+pub struct DetachedBoard {
+    seed: u64,
+    battery: pemu_board::battery::Battery,
+    gauge: pemu_board::cw2017::Cw2017,
+    world: pemu_board::ntag213::BoardWorld,
+    cable: bool,
+    client: bool,
+}
+
+impl Machine {
+    pub fn detach_board(&self) -> DetachedBoard {
+        let mut battery = self.board.battery.clone();
+        let mut gauge = self.board.gauge.clone();
+        gauge.sample(self.now(), &mut battery);
+        battery.restart_clock();
+        gauge.restart_clock();
+        let mut world = self.board.world.clone();
+        world.card.field_off();
+        DetachedBoard {
+            seed: self.cfg.seed,
+            battery,
+            gauge,
+            world,
+            cable: self.board.usb.cable(),
+            client: self.board.usb.client_open(),
+        }
+    }
+
+    /// Only attach to a newly built machine, before it starts the ROM.
+    pub fn attach_board(&mut self, board: DetachedBoard) -> bool {
+        if self.now() != VTime(0)
+            || self.cfg.seed != board.seed
+            || self.is_tainted()
+            || self.board.battery.cfg != board.battery.cfg
+        {
+            return false;
+        }
+        self.board.battery = board.battery;
+        self.board.gauge = board.gauge;
+        self.board.world = board.world;
+        self.board.usb.set_cable(board.cable);
+        self.board.usb.set_client(board.client);
+        self.io.usj_ctrl.set_cable(board.cable);
+        self.io.usj_ctrl.set_client_open(board.client);
+        self.apply_usb_ctrl();
+        self.update_cell();
+        self.check_soc_brownout();
+        true
+    }
+}
 mod receipt;
 #[cfg(all(test, feature = "bundled-rom"))]
 mod rom_tests;

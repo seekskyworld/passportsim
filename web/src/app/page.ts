@@ -1,10 +1,12 @@
 // The page: the one module that wires the React views (`view/`) to the Worker protocol
 // (`web/src/worker/worker.ts`), so every other module is testable without a DOM or a Worker.
 
+import { LoadKind } from "../worker/layout";
 import { LiveMic, type MicHost } from "./liveMic";
 import { sha256Hex } from "./play";
 import { cellReading, type CellReading } from "./panels/battery";
-import { XIAOZHI, xiaozhiSeed } from "./xiaozhi";
+import { boardConfig, STANDARD_IMAGE } from "./board";
+import { XIAOZHI } from "./xiaozhi";
 import { CommandClient, type CommandTransport } from "../api/client";
 import type { ClockArgs, CommandName, SerialChannel, WebCommands } from "../api/commands";
 import { defaultShell, type Shell } from "../api/argv";
@@ -28,7 +30,7 @@ import {
 import type { DownloadProgress } from "./download";
 import { EventLog, type HostEventIn } from "./events";
 import { buildIdOf, formatVirtualTime, headerModel, type HeaderModel, type LeaseOwner } from "./header";
-import { buildFieldsOf, FirmwareHistory, type HistoryBackend } from "./history";
+import { buildFieldsOf, carriesCardId, filesDigest, imageFiles, FirmwareHistory, type HistoryBackend } from "./history";
 import type { Locale } from "./i18n";
 import { isTextField, keyAction, widgetOwnsKey, type KeyAction } from "./keymap";
 import { deviceLayout, type DeviceLayout } from "./layout";
@@ -61,6 +63,7 @@ import { renderApp } from "./view/App";
 
 /** What the page needs from its host, so a test can supply all of it. */
 export interface PageDeps {
+  readonly bundledImage?: string;
   readonly micHost?: () => MicHost | null;
   readonly mount: HTMLElement;
   readonly transport: CommandTransport;
@@ -148,6 +151,8 @@ export interface Highlight {
 }
 
 export interface PageModel {
+  readonly bundledImage: string;
+  readonly initialConfig: string;
   readonly mic: LiveMic;
   readonly cell: Store<CellReading | null>;
   readonly cloud: Store<"unavailable" | "off" | "on" | "lost">;
@@ -263,6 +268,7 @@ export interface Page {
    * machine finishing its boot and is ignored; one with no token answers whatever is pending.
    */
   ready(token?: string): void;
+  restoreInstalled(): Promise<boolean>;
   /** A Worker-level error. One from a boot the page no longer waits on is ignored as stale. */
   workerError(message: string, token?: string): void;
   /** The Worker's byte counts of a file the boot `token` downloads; a stale boot's are ignored. */
@@ -302,7 +308,9 @@ export function createPage(deps: PageDeps): Page {
   let nowPs = 0n;
   let lease: LeaseOwner = "ui";
   let running = false;
-  let image = DEMO_IMAGE;
+  const bundledImage = deps.bundledImage ?? DEMO_IMAGE;
+  const config = boardConfig(storage);
+  let image = bundledImage;
   /** Bumped by every load, so a call that outlived its machine cannot pace the next ({@link setPace}). */
   let machine = 0;
   let realtimeFor: number | null = null;
@@ -470,7 +478,7 @@ export function createPage(deps: PageDeps): Page {
     deps.toWorker(
       {
         type: "boot",
-        config: JSON.stringify(name === XIAOZHI ? { fw: name, seed: xiaozhiSeed(storage), profile: "device" } : { fw: name }),
+        config: config(name),
         // No assets is the bundled demo, which the Worker fetches by its `fw` name.
         ...(assets === null ? {} : { assets: assets.map((asset) => ({ kind: asset.kind, bytes: asset.bytes })) }),
         token,
@@ -500,12 +508,20 @@ export function createPage(deps: PageDeps): Page {
     return frame === null || rgba === null ? null : encodePng(rgba, frame.width, frame.height, scale);
   };
 
+  // Persist only a reference to an image already accepted by the history policy.
+  // No runtime flash, NFC payload or device backup is copied to localStorage.
+  const installedKey = "passportsim.board.installed";
+  const remember = (id: string) => {
+    if (bundledImage === STANDARD_IMAGE) storage.write(installedKey, id);
+  };
   const keepInHistory = (loaded: LoadedImage) => {
     const of = machine;
+    remember("");
     void history.record(loaded).then((id) => {
       if (id === null || of !== machine) {
         return;
       }
+      remember(id);
       thumbnailFor = { id, machine: of };
       void reader.tryCall("status", {}).then((output) => {
         if (output !== null && of === machine) {
@@ -531,14 +547,16 @@ export function createPage(deps: PageDeps): Page {
     {
       onImage: (loaded) => bootMachine(loaded.name, loaded.assets),
       onBooted: keepInHistory,
-      onDemo: () => {
+      onDemo: async () => {
         loader.begin({ kind: "demo" });
-        return bootMachine(DEMO_IMAGE, null);
+        await bootMachine(bundledImage, null);
+        remember("");
       },
       now: deps.now,
       ...(deps.playRelay === undefined ? {} : { playRelay: deps.playRelay }),
     },
-    DEMO_IMAGE,
+    bundledImage,
+    bundledImage !== STANDARD_IMAGE,
   );
   loader.begin({ kind: "demo" });
 
@@ -782,6 +800,8 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const model: PageModel = {
+    bundledImage,
+    initialConfig: config(bundledImage),
     mic,
     cell,
     cloud,
@@ -843,6 +863,22 @@ export function createPage(deps: PageDeps): Page {
     eventLog,
     display(state) {
       skin.update((current) => ({ ...current, display: state }));
+    },
+    async restoreInstalled() {
+      const params = new URLSearchParams(search);
+      if (bundledImage !== STANDARD_IMAGE || params.has("install") || params.has("firmware")) return false;
+      const id = storage.read(installedKey);
+      if (!id) return false;
+      await history.ready();
+      const saved = await history.image(id);
+      if (machine !== 0 || loader.store.get().state !== "idle") return true;
+      if (!saved || filesDigest(imageFiles(saved)) !== id ||
+          saved.assets.some((asset) => asset.kind === LoadKind.MergedFlash && carriesCardId(asset.bytes))) {
+        remember("");
+        return false;
+      }
+      await loader.run(saved);
+      return true;
     },
     ready(token) {
       if (booting !== null && token !== undefined && booting.token !== token) {

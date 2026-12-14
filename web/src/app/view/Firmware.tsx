@@ -22,7 +22,8 @@ import { attempt } from "../controllers";
 import { downloadText } from "../download";
 import { dropFromFiles } from "../drop";
 import type { Translate } from "../i18n";
-import { DEMO_IMAGE, FLASH_SIZE_BYTES, humanSize } from "../load";
+import { STANDARD_IMAGE } from "../board";
+import { FLASH_SIZE_BYTES, humanSize } from "../load";
 import { runsNothing, type LoaderMessage } from "../loader";
 import { PLAY_FORMAT, PLAY_HOST, playPageUrl, type PlayFault, type PlayRefFault } from "../play";
 import { INPUT_INNER, INPUT_SHELL } from "./controls";
@@ -184,16 +185,16 @@ function PlayPageLink(props: { readonly message: LoaderMessage | null }) {
   );
 }
 
-/**
- * The page's one sentence about where things go: nowhere. The deployment's only server code is the
- * play box's relay (`edge/playRelay.js`), which is sent a play's number and nothing of the page's.
- */
+/** The storage notice follows the bundled board and optional cloud relay. */
 export function StaysHere(props: { readonly className?: string }) {
+  const page = usePage();
+  const cloud = useStore(page.cloud);
   const t = useT();
   return (
     <p className={cn("flex items-start gap-1.5 text-muted-foreground text-xs leading-relaxed", props.className)} data-stays-here="">
       <MonitorSmartphoneIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-      <span>{t("firmware.staysHere")}</span>
+      <span>{page.bundledImage === STANDARD_IMAGE && cloud === "unavailable"
+        ? t("board.history") : t("firmware.staysHere")}</span>
     </p>
   );
 }
@@ -236,10 +237,9 @@ function ShotNotice() {
   );
 }
 
-function VirtualSetup() {
+function BoardStatus() {
   const page = usePage();
   const t = useT();
-  const cloud = useStore(page.cloud);
   const cell = useStore(page.cell);
   const generation = useStore(page.generation);
   useEffect(() => {
@@ -254,12 +254,35 @@ function VirtualSetup() {
       }
       timer = setTimeout(poll, 500);
     }
-    void poll();
+    if (generation > 0) void poll();
     return () => {
       disposed = true;
       clearTimeout(timer);
     };
   }, [page, generation]);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-board="standard">
+      <span className="font-medium">{t("board.standard")}{cell && ` / ${cell.capacityMah} mAh`}</span>
+      {cell && (
+        <output data-live-cell="" data-rail={cell.rail} data-usb={cell.usb} data-current={cell.currentMa} data-capacity={cell.capacityMah} data-soc={cell.socMilli}
+          className="tabular-nums">
+          {t("battery.live", {
+            soc: (cell.socMilli / 1000).toFixed(3), mv: cell.mv,
+            current: cell.currentMa > 0 ? "+" + cell.currentMa : String(cell.currentMa),
+            supply: cell.usb ? "USB" : t("battery.source"),
+            rail: t(cell.rail ? "battery.on" : "battery.off"),
+          })}
+        </output>
+      )}
+      <MicButton />
+    </div>
+  );
+}
+
+function VirtualSetup() {
+  const page = usePage();
+  const t = useT();
+  const cloud = useStore(page.cloud);
   const [status, setStatus] = useState<"idle" | "pending" | "sent" | "failed" | "relayError">("idle");
   const busy = status === "pending";
   async function connect(online: boolean) {
@@ -299,23 +322,11 @@ function VirtualSetup() {
   }
   return (
     <div className="flex flex-col items-start gap-1.5 text-sm">
-      {cell && (
-        <output data-live-cell="" data-rail={cell.rail} data-usb={cell.usb} data-current={cell.currentMa}
-          className="tabular-nums">
-          {t("battery.live", {
-            soc: (cell.socMilli / 1000).toFixed(3), mv: cell.mv,
-            current: cell.currentMa > 0 ? "+" + cell.currentMa : String(cell.currentMa),
-            supply: cell.usb ? "USB" : t("battery.source"),
-            rail: t(cell.rail ? "battery.on" : "battery.off"),
-          })}
-        </output>
-      )}
       <p>{t("lab.hint")}</p>
       <div className="flex flex-wrap gap-2">
         <Button data-action="wifi-lab" disabled={busy || cloud === "on" || status === "sent"} size="sm" onClick={() => void connect(false)}>
           {t("lab.connect")}
         </Button>
-        <MicButton />
         {cloud !== "unavailable" && cloud !== "lost" && (
           <Button data-action="wifi-cloud" disabled={busy || (cloud === "off" && status === "sent")} size="sm" variant="outline" onClick={() => void connect(true)}>
             {t(cloud === "on" ? "lab.disconnect" : "lab.cloud")}
@@ -351,10 +362,11 @@ export function Firmware() {
   const failed = loader.state === "refused" || loader.state === "error";
   const empty = runsNothing(loader);
   const loading = loader.state === "loading";
-  const onDemo = loader.image === DEMO_IMAGE;
+  const onDemo = loader.image === page.bundledImage;
+  const standard = page.bundledImage === STANDARD_IMAGE;
   const text = loaderText(t, loader.message);
   const simple = mode === "simple";
-  const noElf = !loader.elf && !loading;
+  const noElf = !loader.elf && !loading && !(standard && onDemo);
 
   const inputs = (
     <>
@@ -421,7 +433,7 @@ export function Firmware() {
       variant="ghost"
     >
       <RotateCcwIcon aria-hidden="true" />
-      {t("firmware.backToDemo")}
+      {t(standard ? "board.restore" : "firmware.backToDemo")}
     </Button>
   );
   const message = (
@@ -437,7 +449,13 @@ export function Firmware() {
       {text}
     </p>
   );
-  const setup = loader.state === "loaded" && loader.image === XIAOZHI ? <VirtualSetup /> : null;
+  const setup = !empty && (
+    <>
+      <BoardStatus />
+      {standard && onDemo && <p className="text-xs text-muted-foreground">{t("board.stock")}</p>}
+      {loader.state === "loaded" && loader.image === XIAOZHI && <VirtualSetup />}
+    </>
+  );
   const root = {
     "aria-label": t("firmware.title"),
     "data-loader": "",
@@ -503,7 +521,7 @@ export function Firmware() {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-muted-foreground text-xs uppercase tracking-wide">{t("firmware.current")}</span>
           <span className={cn("min-w-24 flex-1 truncate text-sm", empty ? "text-muted-foreground" : "font-medium")} title={loader.image}>
-            {empty ? t("firmware.none") : onDemo ? t("status.demo") : loader.image}
+            {empty ? t("firmware.none") : onDemo ? t(standard ? "board.stock" : "status.demo") : loader.image}
           </span>
           {loading || (boot.starting && boot.failure === null && !empty) ? <Spinner aria-label={t("firmware.loading")} className="size-4 text-muted-foreground" /> : null}
           {backToDemo}

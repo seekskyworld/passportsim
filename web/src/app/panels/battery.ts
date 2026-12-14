@@ -152,6 +152,8 @@ export interface CellReading {
   readonly socMilli: number;
   readonly mv: number;
   readonly currentMa: number;
+  readonly tempC: number;
+  readonly capacityMah: number;
   readonly usb: boolean;
   readonly clientOpen: boolean;
   readonly phyOn: boolean;
@@ -167,6 +169,7 @@ export function cellReading(reply?: string): CellReading | null {
     return null;
   }
   if (!data || !Number.isInteger(data.socMilli) || !Number.isInteger(data.mv) ||
+      !Number.isInteger(data.tempC) || !Number.isInteger(data.capacityMah) ||
       !Number.isInteger(data.currentMa) || typeof data.usb !== "boolean" || typeof data.rail !== "boolean" ||
       typeof data.clientOpen !== "boolean" || typeof data.phyOn !== "boolean") {
     return null;

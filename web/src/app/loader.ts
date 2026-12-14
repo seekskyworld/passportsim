@@ -118,13 +118,13 @@ export function runsNothing(snapshot: Pick<LoaderSnapshot, "image">): boolean {
 
 export const PROGRESS_LIMIT = 64;
 
-export function createLoader(handlers: LoaderHandlers, demoImage: string): Loader {
+export function createLoader(handlers: LoaderHandlers, demoImage: string, demoElf = true): Loader {
   const store = new Store<LoaderSnapshot>({
     state: "idle",
     image: demoImage,
     message: null,
     over: false,
-    elf: true,
+    elf: demoElf,
     demo: true,
     steps: [],
   });
@@ -284,7 +284,7 @@ export function createLoader(handlers: LoaderHandlers, demoImage: string): Loade
     }
     failed = null;
     current = null;
-    store.update((snapshot) => ({ ...snapshot, image: demoImage, elf: true }));
+    store.update((snapshot) => ({ ...snapshot, image: demoImage, elf: demoElf }));
     say("loaded", { kind: "running", name: demoImage, notes: [] });
   };
 

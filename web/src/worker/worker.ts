@@ -918,8 +918,11 @@ export async function loadBundledCore(
   firmwareUrl: (fw: string) => string | null = () => null,
   extra: readonly CoreAsset[] = [],
   onDownload: DownloadListener = () => {},
+  instantiate = instantiateCore,
 ): Promise<EmulatorCore> {
-  const module = await instantiateCore(url, onDownload);
+  // The browser's dedicated worker keeps the same WASM instance across
+  // firmware changes. Each guest is still disposed by teardown before boot.
+  const module = await instantiate(url, onDownload);
   const assets: CoreAsset[] = [];
   // A page that loaded an image sends its own assets; `fw` is then only the name it shows.
   const firmware = image ?? (extra.length > 0 ? null : await fetchFirmware(config, firmwareUrl, onDownload));
@@ -1005,6 +1008,9 @@ export function bundledCoreUrl(workerScriptUrl: string): string {
 // Starts the Worker only when this module is the Worker's entry; a test imports it without side effects.
 const scope = globalThis as unknown as Partial<WorkerScope> & { importScripts?: unknown };
 if (typeof scope.postMessage === "function" && "onmessage" in scope) {
+  let board: WebAssembly.WebAssemblyInstantiatedSource | undefined;
+  const reuseBoard = async (url: string, report: DownloadListener) =>
+    (board ??= await instantiateCore(url, report));
   startWorker(scope as WorkerScope, (config, image, assets, onDownload) =>
     loadBundledCore(
       bundledCoreUrl(import.meta.url),
@@ -1013,6 +1019,7 @@ if (typeof scope.postMessage === "function" && "onmessage" in scope) {
       (fw) => bundledFirmwareUrl(fw, import.meta.url),
       assets,
       onDownload,
+      reuseBoard,
     ),
   );
 }

@@ -56,7 +56,7 @@ describe("the sentence", () => {
 
   test("is worded in each of the page's languages", () => {
     const progress = { what: "firmware", received: 7_500_000, total: 24_700_000, done: false } as const;
-    expect(downloadText(translator("zh-CN"), progress)).toBe("正在下载演示固件 7.5 / 24.7 MB (30%)");
+    expect(downloadText(translator("zh-CN"), progress)).toBe("正在下载内置固件 7.5 / 24.7 MB (30%)");
     expect(downloadText(translator("ja"), progress)).toBe("デモファームウェアをダウンロードしています 7.5 / 24.7 MB (30%)");
     expect(downloadText(translator("fr"), progress)).toBe("Téléchargement du firmware de démo 7.5 / 24.7 MB (30 %)");
   });

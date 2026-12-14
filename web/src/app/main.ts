@@ -1,6 +1,7 @@
 // The browser entry point: start the Worker, transfer the canvas, hand `page.ts` its transport and
 // forward the Worker's messages. A bundle served without the demo boots nothing until a drop.
 
+import { STANDARD_IMAGE } from "./board";
 import { AudioHost, workletUrl } from "../audio/host";
 import { CHANNEL_TURN_FLAG, SPIN_WAIT_FLAG, TRACE_FLAG, TRACE_LIMIT, TRACE_LOG, type AudioTraceEntry } from "../audio/trace";
 import { workerTransport } from "../api/client";
@@ -14,7 +15,7 @@ import { playRelayBase } from "./play";
 import { PANEL_HEIGHT, PANEL_WIDTH } from "./scale";
 import { linkWorker } from "./workerLink";
 
-const DEMO_CONFIG = JSON.stringify({ fw: DEMO_IMAGE });
+
 /** The name the demo's boot carries, so the page can tell its answer from a dropped image's. */
 const DEMO_BOOT = "demo";
 
@@ -31,9 +32,9 @@ async function openAudio(onMicEnded: () => void): Promise<{ host: AudioHost } | 
  * Whether the bundled demo is served where the Worker looks for it. A GET cancelled after the
  * status, because the daemon's static route answers no HEAD.
  */
-async function demoServed(): Promise<boolean> {
+async function demoServed(fw: string): Promise<boolean> {
   try {
-    const response = await fetch(new URL(`./${DEMO_IMAGE}.pebundle`, import.meta.url));
+    const response = await fetch(new URL(`./${fw}.pebundle`, import.meta.url));
     await response.body?.cancel();
     return response.ok;
   } catch {
@@ -41,7 +42,7 @@ async function demoServed(): Promise<boolean> {
   }
 }
 
-export function start(): Page {
+export function start(bundledImage = DEMO_IMAGE): Page {
   const mount = document.getElementById("app");
   if (!mount) {
     throw new Error("the page has no #app element");
@@ -91,6 +92,7 @@ export function start(): Page {
   const frameWaiters: ((frame: RawFrame | null) => void)[] = [];
 
   const page = createPage({
+    bundledImage,
     mount,
     transport,
     toWorker,
@@ -282,9 +284,10 @@ export function start(): Page {
     openAudio(() => {
       page.model.mic.stop();
     }),
-    demoServed(),
-  ]).then(([opened, demo]) => {
+    bundledImage === STANDARD_IMAGE || demoServed(bundledImage),
+  ]).then(async ([opened, demo]) => {
     audioHost = "host" in opened ? opened.host : null;
+    if (await page.restoreInstalled()) return;
     if (!demo) {
       page.noDemo();
       return;
@@ -293,7 +296,7 @@ export function start(): Page {
     toWorker(
       {
         type: "boot",
-        config: DEMO_CONFIG,
+        config: page.model.initialConfig,
         token: DEMO_BOOT,
         ...(ports ?? {}),
       },
@@ -317,5 +320,12 @@ export function start(): Page {
 }
 
 if (typeof document !== "undefined" && document.getElementById("app")) {
-  start();
+  // Standard firmware is an optional, independently installed local asset.
+  const fw = new URLSearchParams(location.search).get("firmware");
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if (fw === "standard" || (local && fw !== "demo")) {
+    void demoServed(STANDARD_IMAGE).then((present) => start(present ? STANDARD_IMAGE : DEMO_IMAGE));
+  } else {
+    start();
+  }
 }

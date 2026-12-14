@@ -51,7 +51,7 @@ test("the battery card accepts exactly the API bounds", () => {
 });
 
 test("live readings require both supply and USB state", () => {
-  const cell = { socMilli: 50250, mv: 3781, currentMa: -55, usb: false, rail: true, phyOn: true, clientOpen: false };
+  const cell = { socMilli: 50250, mv: 3781, currentMa: -55, tempC: 25, capacityMah: 500, usb: false, rail: true, phyOn: true, clientOpen: false };
   expect(cellReading(JSON.stringify(cell))).toEqual(cell);
   expect(cellReading(JSON.stringify({ ...cell, rail: undefined }))).toBeNull();
   expect(cellReading("invalid")).toBeNull();

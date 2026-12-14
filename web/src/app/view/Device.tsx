@@ -7,6 +7,7 @@ import { cn } from "../../ui/lib/utils";
 import { Spinner } from "../../ui/spinner";
 import { downloading, downloadText } from "../download";
 import { LABEL_GUTTER_PX } from "../layout";
+import { STANDARD_IMAGE } from "../board";
 import { DEMO_IMAGE } from "../load";
 import { runsNothing } from "../loader";
 import { ZOOMS, type Zoom } from "../prefs";
@@ -111,6 +112,7 @@ function SimpleStatus() {
   const t = useT();
   const header = useStore(page.header);
   const stopped = useStore(page.stop) !== null;
+  const off = useStore(page.cell)?.rail === false;
   const empty = runsNothing(useStore(page.loader.store));
   const boot = useStore(page.boot);
   const demo = header.image === DEMO_IMAGE;
@@ -126,7 +128,7 @@ function SimpleStatus() {
         : header.running
           ? "running"
           : "paused";
-  const word = state === "starting" && downloading(boot.download) ? downloadText(t, boot.download) : t(`status.${state}`);
+  const word = off && state === "running" ? t("battery.off") : state === "starting" && downloading(boot.download) ? downloadText(t, boot.download) : t(`status.${state}`);
   return (
     <div
       aria-busy={state === "starting" ? "true" : undefined}
@@ -154,7 +156,7 @@ function SimpleStatus() {
       {empty || boot.starting ? null : (
         <>
           <span className="max-w-64 truncate text-muted-foreground" data-image={header.image} title={header.image}>
-            {demo ? t("status.demo") : header.image}
+            {demo ? t("status.demo") : header.image === STANDARD_IMAGE ? t("board.stock") : header.image}
           </span>
           <span className="font-mono text-muted-foreground text-xs tabular-nums">{t("status.vt", { vt: header.virtualTime })}</span>
           <span className="font-mono text-muted-foreground text-xs tabular-nums" data-speed>

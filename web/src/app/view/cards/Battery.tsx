@@ -28,13 +28,15 @@ export function BatteryCard() {
     }));
   };
 
-  // A new machine starts with a new board, whose cell is full.
+  // Seed the controls once per boot from the carried cell. Do not steal
+  // focus or move an edited slider on later telemetry polls.
+  const initialized = useRef(-1);
   useEffect(() => {
-    if (generation > 0) {
-      show(battery.DEFAULT_BATTERY, "other");
-      setError(null);
-    }
-  }, [generation]);
+    if (!cell || generation === 0 || initialized.current === generation) return;
+    initialized.current = generation;
+    show({ ...state.current, soc: Math.round(cell.socMilli / 1000), mv: cell.mv, tempC: cell.tempC }, "other");
+    setError(null);
+  }, [cell, generation]);
 
   const change = async (next: battery.BatteryChange, from: "soc" | "mv" | "other") => {
     const done = await attempt(() => client.call("env", battery.changeArgs(next)));
@@ -96,6 +98,7 @@ export function BatteryCard() {
       <Field hint="°C" id={id("temp")} label={t("battery.temp")}>
         <NumberInput
           id={id("temp")}
+          key={shown.tempC}
           max={battery.TEMP_RANGE.max}
           min={battery.TEMP_RANGE.min}
           onCommit={(tempC) => void change({ kind: "temp", tempC }, "other")}
@@ -123,7 +126,7 @@ export function BatteryCard() {
       <Actions>
         <Action onClick={fresh}>{t("battery.fresh")}</Action>
       </Actions>
-      <Readout data-battery-cell="">{t("battery.cell", { soc: cell ? cell.socMilli / 1000 : shown.soc, mv: cell?.mv ?? shown.mv, temp: shown.tempC })}</Readout>
+      <Readout data-battery-cell="">{t("battery.cell", { soc: cell ? cell.socMilli / 1000 : shown.soc, mv: cell?.mv ?? shown.mv, temp: cell?.tempC ?? shown.tempC })}</Readout>
       {shown.connected ? null : <Note>{t("battery.disconnected")}</Note>}
       <Note>{t("battery.reads")}</Note>
       <Note>{t("battery.note")}</Note>

@@ -838,7 +838,7 @@ describe("the image loader", () => {
     expect(app.toWorker[0]).toEqual({ type: "mode", mode: { kind: "Paused" } });
     const boot = app.toWorker[1] as { type: string; config: string; assets: { kind: number }[] };
     expect(boot.type).toBe("boot");
-    expect(JSON.parse(boot.config)).toEqual({ fw: "pk" });
+    expect(JSON.parse(boot.config)).toEqual({ fw: "pk", profile: "device", seed: expect.any(Number), board_session: true });
     expect(boot.assets.map((asset) => asset.kind)).toEqual([1, 2]);
     expect(headerImage(app.mount)).toBe("pk");
   });

@@ -19,7 +19,7 @@ RUSTUP_TOOLCHAIN=1.93.0 cargo build -p pemu-wasm --lib --target wasm32-unknown-u
 cp target/wasm32-unknown-unknown/wasm-release/pemu_wasm.wasm web/dist/
 ```
 
-在 `web/` 目录启动本地服务。
+普通版整机使用[官方四段包和本地准备脚本](../../docs/hardware-parity.md)。准备后在 `web/` 目录启动本地服务。
 
 ```sh
 bun src/local/serve.ts
