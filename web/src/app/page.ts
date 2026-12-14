@@ -143,6 +143,7 @@ export interface Highlight {
 }
 
 export interface PageModel {
+  readonly preview: Store<string | null>;
   readonly ctx: CardContext;
   readonly prefs: Store<Prefs>;
   readonly header: Store<HeaderModel>;
@@ -761,6 +762,7 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const model: PageModel = {
+    preview: new Store(new URLSearchParams(search).get("install")),
     ctx,
     prefs,
     header,

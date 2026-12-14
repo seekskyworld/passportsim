@@ -152,3 +152,47 @@ test("a Chinese reader is shown the play's Chinese title", async () => {
   expect(mounted.mount.querySelector(".log-panel")?.textContent).toContain("玩法 1039，口袋天气：修订 2347");
   expect(mounted.mount.querySelector("[data-play-form] label")?.textContent).toBe("或从 ai-passport.folotoy.cn 加载玩法，填链接或编号");
 });
+
+describe("preview in the current simulator", () => {
+  test("a deep link waits for confirmation and uses the same relay as the play box", async () => {
+    const { fetchPlay, urls } = await playSite(firmware());
+    const mounted = mountPage(fetchPlay, "?mode=advanced&install=1039");
+    await settle();
+    const dialog = mounted.mount.querySelector<HTMLDialogElement>("[data-preview]")!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelector("input")?.value).toBe("1039");
+    expect(urls).toEqual([]);
+    const before = boots(mounted).length;
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    await settleUntil(() => boots(mounted).length > before);
+    expect(urls[0]).toBe("https://passportsim.test/play-site/api/plays/id/1039");
+    expect(mounted.mount.querySelector("[data-preview]")).toBeNull();
+    expect(boots(mounted).length).toBe(before + 1);
+  });
+
+  test("only a play link opens the dialog and cancelling keeps the running image", async () => {
+    const { fetchPlay, urls } = await playSite(firmware());
+    const mounted = mountPage(fetchPlay, "?mode=advanced");
+    await settle();
+    const before = boots(mounted).length;
+    const link = "https://ai-passport.folotoy.cn/plays/846/";
+    async function drop(target: string, text: string) {
+      const event = new window.Event("drop", { bubbles: true, cancelable: true });
+      Object.assign(event, { dataTransfer: { files: [], getData: () => text } });
+      mounted.mount.querySelector(target)!.dispatchEvent(event as unknown as Event);
+      await settle();
+    }
+    await drop(".app", "https://example.com/plays/846/");
+    expect(mounted.mount.querySelector("[data-preview]")).toBeNull();
+    await drop(".nfc-zone", link);
+    expect(mounted.mount.querySelector("[data-preview]")).toBeNull();
+    await drop(".app", "# play\r\n" + link);
+    const dialog = mounted.mount.querySelector<HTMLDialogElement>("[data-preview]")!;
+    expect(dialog.querySelector("input")?.value).toBe("846");
+    dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }) as unknown as Event);
+    await settle();
+    expect(mounted.mount.querySelector("[data-preview]")).toBeNull();
+    expect(boots(mounted).length).toBe(before);
+    expect(urls).toEqual([]);
+  });
+});

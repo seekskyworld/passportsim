@@ -12,6 +12,7 @@ import { Firmware } from "./Firmware";
 import { AgentBanner, Header } from "./Header";
 import { PageContext, usePage, useStore } from "./hooks";
 import { Log } from "./Log";
+import { droppedPlay, Preview } from "./Preview";
 import { Workbench } from "./Workbench";
 
 export function renderApp(mount: HTMLElement, model: PageModel): void {
@@ -56,7 +57,16 @@ function App() {
 
   const simple = prefs.mode === "simple";
   return (
-    <div className="app flex min-h-dvh flex-col" data-mode={prefs.mode}>
+    <div
+      className="app flex min-h-dvh flex-col"
+      data-mode={prefs.mode}
+      onDrop={(event) => {
+        if (event.defaultPrevented || page.preview.get() !== null) return;
+        const play = droppedPlay(event.dataTransfer);
+        if (play !== null) page.preview.set(play);
+      }}
+    >
+      <Preview />
       <Header />
       <AgentBanner />
       <main className={simple ? "layout layout-simple" : "layout layout-advanced"}>

@@ -146,6 +146,16 @@ function PlayForm(props: { readonly compact: boolean; readonly disabled: boolean
         </Button>
       </div>
       <p className="text-muted-foreground text-xs leading-relaxed">{t("play.hint", { host: PLAY_HOST })}</p>
+      <Button
+        className="self-start"
+        data-action="preview"
+        onClick={() => page.preview.set(input.current?.value.trim() || "846")}
+        size="xs"
+        type="button"
+        variant="ghost"
+      >
+        {t("preview.open")}
+      </Button>
     </form>
   );
 }

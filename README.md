@@ -23,6 +23,8 @@ Run unmodified ESP-IDF firmware in your browser or on your desktop.
 
 </div>
 
+This fork adds [local play previews and a Key Check example](examples/key-check/README.md).
+
 ## What you can do
 
 - **Run firmware without a device.** Drop a build onto the page; the screen, buttons, sound and
