@@ -73,8 +73,7 @@ Elle peut être servie par `passportsim serve`, par `just run` ou comme site sta
   centrale ne sont pas pris en charge. Le Wi-Fi rejoint en station des points d'accès scriptés,
   ouverts ou WPA2-PSK, hors ligne par défaut. Le SoftAP se limite à la [configuration hors ligne de XiaoZhi](../../xiaozhi.md). Un pont de ports vers des
   services de votre ordinateur ne fonctionne qu'avec le démon natif.
-- **La batterie ne se charge ni ne se décharge d'elle-même.** Son niveau ne change que lorsque vous
-  le réglez.
+- **Batterie.** Le profil `fast` garde le niveau fixé. Le profil `device` estime le courant selon l’alimentation USB, le processeur et le rétroéclairage.
 - **Le timing est approché par défaut.** Le profil `fast` par défaut termine les opérations
   matérielles instantanément. Le profil calibré `device` (`--profile device` en ligne de commande,
   activé sur le web pour la révision 8159 du jeu 72) est proche de la carte, sans être exact au cycle près.

@@ -110,6 +110,9 @@ impl MachineApi for Hosted {
         self.get_mut().io()
     }
 
+    fn board_rail_on(&self) -> Option<bool> {
+        self.get().board_rail_on()
+    }
     fn now(&self) -> VTime {
         self.get().now()
     }
@@ -1030,6 +1033,7 @@ impl Instance {
     ///   arms; `{}` disarms all.
     /// - `@report` answers `{report, roles}`: the determinism report of the last stop and the
     ///   asset roles `pemu_load` supplied, so a replay can rebuild them.
+    /// - `@battery` reads the cell and USB state without advancing the machine.
     /// - `@live` answers `{mic_next_seq, net_next_seq, hci_next_seq}`, the `seq` each live
     ///   stream's next chunk must carry.
     /// - `@journal` `{include_secrets?}` answers the input journal; see [`journal_answer`].
@@ -1062,6 +1066,20 @@ impl Instance {
                 let report = pemu_machine::determinism::report(&reason, self.machine());
                 Ok(json!({ "report": report, "roles": self.roles }))
             }
+            "@battery" => {
+                let m = self.machine();
+                let mut cell = m.board().battery.clone();
+                cell.advance(m.now());
+                Ok(json!({
+                    "socMilli": cell.soc_milli(),
+                    "mv": cell.terminal_mv(),
+                    "currentMa": cell.net_ma(),
+                    "usb": m.board().usb.cable(),
+                    "clientOpen": m.board().usb.client_open(),
+                    "phyOn": m.board().usb.phy_on(),
+                    "rail": m.board().power.state().is_on(),
+                }))
+            }
             "@live" => {
                 let m = self.machine();
                 Ok(json!({
@@ -1078,7 +1096,7 @@ impl Instance {
             other => Err(ApiError::new(
                 E_USAGE,
                 format!(
-                    "`{other}` is not a reserved request; expected @stops, @report, @live or @journal"
+                    "`{other}` is not a reserved request; expected @stops, @report, @battery, @live or @journal"
                 ),
             )),
         }

@@ -1838,3 +1838,48 @@ fn the_receipt_reports_the_machines_cpi_and_journal_length() {
         "the journal is part of run identity"
     );
 }
+
+#[test]
+fn device_battery_follows_usb_and_cuts_power_on_empty_unplug() {
+    use crate::config::TimingProfileId;
+    use pemu_core::input::BatterySet;
+    let mut m = machine_with(MachineConfig {
+        profile: TimingProfileId::Device,
+        ..Default::default()
+    });
+    assert!(m.board.battery.rail_on() && m.board.battery.usb_5v());
+    assert_eq!(m.board.battery.net_ma(), 0);
+    let level = |soc| {
+        InputEvent::Battery(BatterySet {
+            soc: Some(soc),
+            ..Default::default()
+        })
+    };
+    m.input(At::Now, level(50)).unwrap();
+    m.run(until(VTime::from_ms(510)));
+    let charged = m.board.battery.soc_milli();
+    assert!(charged > 50_000);
+    m.input(At::Now, InputEvent::UsbCable { plugged: false })
+        .unwrap();
+    m.run(until(VTime::from_ms(1010)));
+    assert!(m.board.battery.soc_milli() < charged);
+    assert!(m.board.battery.net_ma() < 0);
+    m.input(At::Now, InputEvent::UsbCable { plugged: true })
+        .unwrap();
+    m.input(At::Now, level(0)).unwrap();
+    m.run(until(VTime::from_ms(1011)));
+    assert!(m.mcu_powered());
+    m.input(At::Now, InputEvent::UsbCable { plugged: false })
+        .unwrap();
+    m.run(until(VTime::from_ms(1012)));
+    assert!(!m.mcu_powered());
+    assert_eq!(m.board.battery.net_ma(), 0);
+    m.input(At::Now, InputEvent::UsbCable { plugged: true })
+        .unwrap();
+    m.run(until(VTime::from_ms(3012)));
+    assert!(!m.mcu_powered());
+    assert_eq!(m.board.battery.load_ma(), 0);
+    let mut cell = m.board.battery.clone();
+    cell.advance(m.now());
+    assert!(cell.soc_milli() > 10);
+}

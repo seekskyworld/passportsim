@@ -307,7 +307,11 @@ export const en = {
   "battery.cell": "Cell {soc}% | {mv} mV | {temp} °C",
   "battery.reads": "The firmware reads the gauge on its own schedule: the demo's Battery page every second, Passport Keys every minute, so its screen changes at its next read. It shows SOC as a whole percent and VCELL in 0.3125 mV steps, which can read 1 mV low. After a VCELL change the gauge's SOC follows over a few minutes.",
   "battery.disconnected": "Disconnected: the gauge has lost its settings and reads 0 % until the firmware sets it up again at its next start. Reconnecting gives a full cell.",
-  "battery.note": "class C: the SOC curve and the brownout threshold are modelled, not measured. The cell keeps the level set here: nothing charges or drains it while the machine runs, the USB cable included.",
+  "battery.source": "Battery",
+  "battery.on": "On",
+  "battery.off": "Off",
+  "battery.live": "Estimated | {supply} | {rail} | {soc}% | {mv} mV | {current} mA",
+  "battery.note": "Device mode integrates current in virtual time. Positive current charges the cell and negative current drains it. Fast mode holds the set level. The curve, load and cutoff are estimates.",
 
   "audio.source": "Mic source",
   "audio.source.silence": "no signal",

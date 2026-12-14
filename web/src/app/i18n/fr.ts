@@ -307,7 +307,11 @@ export const fr: Messages = {
   "battery.cell": "Cellule {soc} % | {mv} mV | {temp} °C",
   "battery.reads": "Le firmware lit la jauge à son propre rythme : la page Battery de la démo chaque seconde, Passport Keys chaque minute, donc son écran change à la lecture suivante. Il affiche le SOC en pour cent entier et VCELL par pas de 0,3125 mV, ce qui peut se lire 1 mV plus bas. Après un changement de VCELL, le SOC de la jauge suit en quelques minutes.",
   "battery.disconnected": "Déconnectée : la jauge a perdu sa configuration et lit 0 % jusqu'à ce que le firmware la reconfigure à son prochain démarrage. La reconnexion donne une cellule pleine.",
-  "battery.note": "classe C : la courbe SOC et le seuil de coupure sont modélisés, non mesurés. La cellule garde le niveau réglé ici : rien ne la charge ni ne la décharge pendant que la machine tourne, câble USB compris.",
+  "battery.source": "Batterie",
+  "battery.on": "Allumé",
+  "battery.off": "Éteint",
+  "battery.live": "Estimation | {supply} | {rail} | {soc}% | {mv} mV | {current} mA",
+  "battery.note": "Le mode appareil simule le courant en temps virtuel. Un courant positif charge la batterie, un courant négatif la décharge. Le mode rapide garde le niveau fixé. La courbe, la charge et le seuil sont estimés.",
 
   "audio.source": "Source micro",
   "audio.source.silence": "aucun signal",

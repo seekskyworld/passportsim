@@ -12,7 +12,7 @@ import {
   RotateCcwIcon,
   UploadIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { cn } from "../../ui/lib/utils";
@@ -240,6 +240,26 @@ function VirtualSetup() {
   const page = usePage();
   const t = useT();
   const cloud = useStore(page.cloud);
+  const cell = useStore(page.cell);
+  const generation = useStore(page.generation);
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const reading = await page.actions.readCell().catch(() => null);
+      if (disposed || generation !== page.generation.get()) return;
+      page.cell.set(reading);
+      if (reading) {
+        page.usb.observe({ cable: reading.usb, rail: reading.rail && reading.phyOn, clientOpen: reading.clientOpen });
+      }
+      timer = setTimeout(poll, 500);
+    }
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [page, generation]);
   const [status, setStatus] = useState<"idle" | "pending" | "sent" | "failed" | "relayError">("idle");
   const busy = status === "pending";
   async function connect(online: boolean) {
@@ -279,6 +299,17 @@ function VirtualSetup() {
   }
   return (
     <div className="flex flex-col items-start gap-1.5 text-sm">
+      {cell && (
+        <output data-live-cell="" data-rail={cell.rail} data-usb={cell.usb} data-current={cell.currentMa}
+          className="tabular-nums">
+          {t("battery.live", {
+            soc: (cell.socMilli / 1000).toFixed(3), mv: cell.mv,
+            current: cell.currentMa > 0 ? "+" + cell.currentMa : String(cell.currentMa),
+            supply: cell.usb ? "USB" : t("battery.source"),
+            rail: t(cell.rail ? "battery.on" : "battery.off"),
+          })}
+        </output>
+      )}
       <p>{t("lab.hint")}</p>
       <div className="flex flex-wrap gap-2">
         <Button data-action="wifi-lab" disabled={busy || cloud === "on" || status === "sent"} size="sm" onClick={() => void connect(false)}>

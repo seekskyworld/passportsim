@@ -289,7 +289,13 @@ impl Battery {
 
     /// The net current in milliamps: positive into the cell, negative out of it.
     pub fn net_ma(&self) -> i32 {
-        self.charge_ma() as i32 - self.load_ma() as i32
+        // The USB supply serves the board first. Only the remaining current
+        // reaches the cell, subject to CV taper and the termination latch.
+        let load = self.load_ma() as i32;
+        if !self.usb_5v {
+            return -load;
+        }
+        (self.cfg.charge_ma as i32 - load).min(self.charge_ma() as i32)
     }
 
     pub fn ocv_mv(&self) -> u32 {

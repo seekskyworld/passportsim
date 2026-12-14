@@ -499,6 +499,10 @@ impl Machine {
                         self.undispatched_events += 1;
                     }
                 }
+                Owner::Chip(pemu_board::battery::CHIP_ID) => {
+                    self.update_cell();
+                    self.check_soc_brownout();
+                }
                 Owner::Chip(BOARD_CHIP) => {
                     let mut cx = BoardCx::new(now);
                     let effect = self.board.tick(now, &mut cx);

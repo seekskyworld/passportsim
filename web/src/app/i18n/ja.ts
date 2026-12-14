@@ -307,7 +307,11 @@ export const ja: Messages = {
   "battery.cell": "セル {soc}% | {mv} mV | {temp} °C",
   "battery.reads": "ファームウェアは自分の周期でゲージを読みます。デモの Battery 画面は毎秒、Passport Keys は毎分なので、画面は次の読み取りで変わります。SOC は整数パーセント、VCELL は 0.3125 mV 刻みで表示され、1 mV 低く読めることがあります。VCELL を変えると、ゲージの SOC は数分かけて追いつきます。",
   "battery.disconnected": "切断中：ゲージは設定を失い、ファームウェアが次の起動で設定し直すまで 0 % を返します。再接続するとセルは満充電になります。",
-  "battery.note": "クラス C：SOC 曲線と電圧低下のしきい値はモデル値で、実測ではありません。セルはここで設定した残量を保ちます。マシンの実行中は USB ケーブルを含め、充電も放電もしません。",
+  "battery.source": "電池",
+  "battery.on": "電源オン",
+  "battery.off": "電源オフ",
+  "battery.live": "推定 | {supply} | {rail} | {soc}% | {mv} mV | {current} mA",
+  "battery.note": "デバイスモードでは仮想時間に応じて正の電流で充電し、負の電流で放電します。高速モードでは設定値を維持します。電池曲線、負荷、遮断しきい値は推定値です。",
 
   "audio.source": "マイク入力",
   "audio.source.silence": "無信号",

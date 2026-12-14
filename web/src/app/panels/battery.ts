@@ -15,7 +15,7 @@ export interface BatteryState {
 
 /**
  * Open-circuit voltage in mV at 0, 10, ... 100 % (`crates/pemu-board/src/battery.rs` `OCV_MV`).
- * Nothing loads or charges the cell while a machine runs, so its voltage stays on this curve.
+ * Used for the control presets. The device profile reports loaded voltage separately.
  */
 export const OCV_MV: readonly number[] = [2950, 3500, 3620, 3680, 3730, 3780, 3850, 3920, 4000, 4100, 4200];
 
@@ -75,9 +75,9 @@ export const DEFAULT_BATTERY: BatteryState = {
 export const SOC_RANGE = { min: 0, max: 100 } as const;
 
 /** Cell voltage bounds: the brownout region up to above charge termination, and no typo past it. */
-export const MV_RANGE = { min: 2_500, max: 4_500 } as const;
+export const MV_RANGE = { min: 2_500, max: 4_400 } as const;
 
-export const TEMP_RANGE = { min: -20, max: 85 } as const;
+export const TEMP_RANGE = { min: -20, max: 80 } as const;
 
 function clamp(value: number, range: { min: number; max: number }, fallback: number): number {
   if (!Number.isFinite(value)) {
@@ -147,3 +147,29 @@ export const FRESH_ARGS: readonly EnvArgs[] = [
   { battery: { present: false } },
   { battery: { present: true } },
 ];
+
+export interface CellReading {
+  readonly socMilli: number;
+  readonly mv: number;
+  readonly currentMa: number;
+  readonly usb: boolean;
+  readonly clientOpen: boolean;
+  readonly phyOn: boolean;
+  readonly rail: boolean;
+}
+
+export function cellReading(reply?: string): CellReading | null {
+  if (!reply) return null;
+  let data: Partial<CellReading> | null;
+  try {
+    data = JSON.parse(reply);
+  } catch {
+    return null;
+  }
+  if (!data || !Number.isInteger(data.socMilli) || !Number.isInteger(data.mv) ||
+      !Number.isInteger(data.currentMa) || typeof data.usb !== "boolean" || typeof data.rail !== "boolean" ||
+      typeof data.clientOpen !== "boolean" || typeof data.phyOn !== "boolean") {
+    return null;
+  }
+  return data as CellReading;
+}

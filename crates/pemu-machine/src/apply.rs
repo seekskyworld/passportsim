@@ -307,6 +307,7 @@ impl Machine {
         // console.
         self.apply_timing_profile();
         // The brownout detector is a level, judged again after the register reset.
+        self.update_cell();
         self.check_soc_brownout();
         self.drain_invalidations();
 
@@ -434,6 +435,9 @@ impl Machine {
         let now = self.now();
         // The USJ PHY is powered down in deep sleep as well as with the rail.
         let rail_on = self.usj_phy_powered();
+        if self.cfg.profile == crate::config::TimingProfileId::Device {
+            self.board.usb.set_phy(rail_on);
+        }
         usj::apply_ctrl(
             &mut self.soc.devices.usj,
             &mut self.io,

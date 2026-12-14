@@ -4,7 +4,7 @@
 //! The defaults: a click holds 80 ms, a long press 1600 ms, the power button 600 ms to switch on
 //! and 2200 ms to switch off, and every action is followed by 250 ms so the firmware's click
 //! detector fires before the call returns. `press` and `release` are raw edges with no implicit
-//! run. The power press length depends on the rail, which the caller passes to [`input_on`].
+//! run. The power press length depends on the board rail, with lifecycle as a fallback.
 //!
 //! USB is two inputs: `plug`/`unplug` move the cable and `open`/`close` the client. Driving both at
 //! once would make U2 ATTACHED_IDLE, the stalled-IN-endpoint state the emulator exists to
@@ -279,6 +279,8 @@ fn input_on_bare(
     rail_on: bool,
 ) -> Result<Output, ApiError> {
     let started = session.now();
+    // A brownout can happen inside a running session before its lifecycle changes.
+    let rail_on = session.machine().board_rail_on().unwrap_or(rail_on);
     let press = args.press_len(rail_on);
     let mut press_vt = started;
     let mut release_vt = started;
@@ -503,8 +505,7 @@ pub fn input(_cx: &mut HandlerCx, args: serde_json::Value) -> Result<Output, Api
                     now,
                 )?;
             }
-            // The rail is down in exactly one lifecycle state, and it decides how long a power
-            // press is.
+            // Fallback for backends that do not expose the board rail.
             rail_on.set(
                 pool.table()
                     .get(id)

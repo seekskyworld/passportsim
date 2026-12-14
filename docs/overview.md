@@ -67,7 +67,7 @@ snapshots, screenshots and the firmware history stay in the browser. It can be s
   phone; pairing, extended advertising and firmware acting as a central are not supported. Wi-Fi
   joins scripted open or WPA2-PSK access points as a station, offline by default. SoftAP supports only
   [XiaoZhi setup](xiaozhi.md). A port bridge to services on your computer works only with the native daemon.
-- **The battery does not charge or drain by itself.** Its level changes only when you set it.
+- **Battery behavior depends on timing.** The default `fast` profile holds the set level. In `device`, USB power, CPU and backlight drive an estimated charge or discharge current.
 - **Timing is approximate by default.** The default `fast` profile completes hardware operations
   at once. The calibrated `device` profile (`--profile device` on the command line and enabled
   for play 72 revision 8159 on the web) is close to the board, not cycle-exact.

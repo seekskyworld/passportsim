@@ -8,6 +8,7 @@ export function BatteryCard() {
   const page = usePage();
   const t = useT();
   const client = page.ctx.client;
+  const cell = useStore(page.cell);
   const usb = useStore(page.usb.store);
   const generation = useStore(page.generation);
   const state = useRef(battery.DEFAULT_BATTERY);
@@ -122,7 +123,7 @@ export function BatteryCard() {
       <Actions>
         <Action onClick={fresh}>{t("battery.fresh")}</Action>
       </Actions>
-      <Readout data-battery-cell="">{t("battery.cell", { soc: shown.soc, mv: shown.mv, temp: shown.tempC })}</Readout>
+      <Readout data-battery-cell="">{t("battery.cell", { soc: cell ? cell.socMilli / 1000 : shown.soc, mv: cell?.mv ?? shown.mv, temp: shown.tempC })}</Readout>
       {shown.connected ? null : <Note>{t("battery.disconnected")}</Note>}
       <Note>{t("battery.reads")}</Note>
       <Note>{t("battery.note")}</Note>

@@ -3,6 +3,7 @@
 
 import { LiveMic, type MicHost } from "./liveMic";
 import { sha256Hex } from "./play";
+import { cellReading, type CellReading } from "./panels/battery";
 import { XIAOZHI, xiaozhiSeed } from "./xiaozhi";
 import { CommandClient, type CommandTransport } from "../api/client";
 import type { ClockArgs, CommandName, SerialChannel, WebCommands } from "../api/commands";
@@ -148,6 +149,7 @@ export interface Highlight {
 
 export interface PageModel {
   readonly mic: LiveMic;
+  readonly cell: Store<CellReading | null>;
   readonly cloud: Store<"unavailable" | "off" | "on" | "lost">;
   readonly preview: Store<string | null>;
   readonly ctx: CardContext;
@@ -185,6 +187,7 @@ export interface PageModel {
 
 /** What the views' controls do. Each device and transport action is a registry command. */
 export interface PageActions {
+  readCell(): Promise<CellReading | null>;
   cloudRelay(port: number | null): void;
   run(): void;
   pause(): void;
@@ -284,6 +287,7 @@ export function createPage(deps: PageDeps): Page {
   const ctx: CardContext = { client, reader, confirm: deps.confirm };
 
   const mic = new LiveMic(deps.micHost ?? (() => null), (on) => deps.toWorker({ type: on ? "micStart" : "micEnd" }));
+  const cell = new Store<CellReading | null>(null);
   const cloud = new Store<"unavailable" | "off" | "on" | "lost">("unavailable");
   const storage = safeStorage(deps.storage ?? (() => null));
   const search = deps.search ?? "";
@@ -458,6 +462,7 @@ export function createPage(deps: PageDeps): Page {
     holds.clear();
     const verified = name === XIAOZHI && assets?.length === 1 && assets[0] &&
       await sha256Hex(assets[0].bytes) === "bf7418b79dab9c7f6c4fb7c0340cbffd3d85afcf29156ca682e023de2f02cfdf";
+    cell.set(null);
     cloud.set(verified && globalThis.location?.origin === "http://127.0.0.1:4173" ? "off" : "unavailable");
     const token = `load-${machine}`;
     deps.toWorker({ type: "mode", mode: { kind: "Paused" } });
@@ -660,6 +665,7 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const actions: PageActions = {
+    readCell: async () => cellReading((await deps.transport('{"cmd":"@battery"}')).ok),
     cloudRelay: (port) => deps.toWorker({ type: "cloudRelay", port }),
     // Every control calls a registry command, so the UI journal equals an agent's. The Worker's
     // mode follows the accepted command rather than preceding it.
@@ -777,6 +783,7 @@ export function createPage(deps: PageDeps): Page {
 
   const model: PageModel = {
     mic,
+    cell,
     cloud,
     preview: new Store(new URLSearchParams(search).get("install")),
     ctx,

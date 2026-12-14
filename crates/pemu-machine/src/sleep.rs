@@ -102,6 +102,7 @@ impl Machine {
     fn enter_deep_sleep(&mut self) {
         self.poll.invalidate();
         self.mcu_powered = false;
+        self.update_cell();
         self.hart.wfi = false;
         self.clear_ram_lost_by(ResetCause::DEEPSLEEP);
         self.apply_usb_ctrl();
@@ -264,8 +265,8 @@ impl Machine {
 
     /// Runs the SoC brownout detector against the chip supply the board gives now. Called after
     /// every board input and every chip reset, so a firmware restarting below the threshold sees it
-    /// again. The battery advances at 1 s board events, so a sagging supply reaches the detector
-    /// within 1 s (UNVERIFIED; the silicon comparator acts at once).
+    /// again. The device profile advances the battery every 500 ms, so a sagging supply reaches the detector
+    /// within 500 ms (UNVERIFIED; the silicon comparator acts at once).
     pub(crate) fn check_soc_brownout(&mut self) {
         if !self.board.rail().is_on() {
             return;
@@ -686,6 +687,33 @@ mod tests {
             0,
             "a power cycle clears RTC fast RAM"
         );
+    }
+
+    #[test]
+    fn device_sleep_removes_load_and_resume_restores_the_same_cell_after_snapshot() {
+        let new = || {
+            machine_with(MachineConfig {
+                profile: crate::config::TimingProfileId::Device,
+                ..Default::default()
+            })
+        };
+        let mut m = new();
+        m.board.battery.set_soc_milli(50_000);
+        prepare_deep_sleep(&mut m, Some(1_000));
+        m.run(until(VTime::from_ms(300), StopSet::default()));
+        assert!(!m.board.usb.phy_on());
+        assert_eq!(m.board.battery.load_ma(), 0);
+        assert_eq!(m.board.battery.net_ma(), 200);
+        let mut copy = new();
+        copy.restore(&m.snapshot(SnapOpts::default())).unwrap();
+        for machine in [&mut m, &mut copy] {
+            let wake = machine.run(until(VTime::from_ms(2_000), reset_stop()));
+            assert_eq!(wake.reason, StopReason::Matcher(RESET));
+            assert!(machine.board.usb.phy_on());
+            assert!(machine.board.battery.load_ma() > 0);
+            assert!(machine.board.battery.soc_milli() > 50_000);
+        }
+        assert_eq!(m.state_hash(), copy.state_hash());
     }
 
     #[test]

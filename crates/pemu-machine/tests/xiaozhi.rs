@@ -29,6 +29,10 @@ fn device_timing_reaches_the_tls_client_hello_without_host_network() {
     check_boot(TimingProfileId::Device, true);
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "integration test reads optional external firmware and serial fixtures"
+)]
 fn check_boot(profile: TimingProfileId, cloud: bool) {
     let path = std::env::var_os("PASSPORTSIM_XIAOZHI_BIN").expect("set PASSPORTSIM_XIAOZHI_BIN");
     let data = std::fs::read(path).unwrap();
@@ -96,6 +100,25 @@ fn check_boot(profile: TimingProfileId, cloud: bool) {
             InputEvent::Env(EnvChange::WifiAps(vec![lab])),
         )
         .unwrap();
+    // Check actual radio events before XiaoZhi stops BLE to reclaim memory.
+    machine.run(RunLimits {
+        until: Some(VTime::from_ms(3500)),
+        max_insns: None,
+        stops: Default::default(),
+    });
+    let board = machine.board();
+    assert!(board.lcd.display_on() && board.lcd.powered() && !board.lcd.sleeping());
+    assert!(board.lcd.pixels_written() >= 240 * 320);
+    assert!(!board.backlight.brightness().is_off());
+    let radio = pemu_radio::ble::vhci::BleState::decode(machine.radio_module_state("ble").unwrap())
+        .unwrap();
+    assert!(radio.air.adv_events >= 2);
+    assert!(
+        radio
+            .air
+            .adv_timer_us
+            .is_some_and(|t| t > machine.now().as_us())
+    );
     let out = machine.run(RunLimits {
         until: Some(VTime::from_ms(13000 + offset)),
         max_insns: None,
@@ -112,6 +135,12 @@ fn check_boot(profile: TimingProfileId, cloud: bool) {
         .read(0, &mut buf)
         .n;
     let log = String::from_utf8_lossy(&buf[..n]);
+    let observed = milestones(&log);
+    for name in BOOT_CHECKS {
+        assert!(observed.iter().any(|e| e.0 == *name), "missing {name}");
+    }
+    assert!(log.contains("首次有效 SOC: 100%, VCELL=4200 mV"));
+    assert!(machine.board().gauge.profile_matches_bsp());
     assert!(log.contains("DHCP server started"));
     assert!(log.contains("sta ip: 10.23.0.100"));
 
@@ -194,6 +223,20 @@ fn milestones(log: &str) -> Vec<(&'static str, i64)> {
                 "different firmware"
             );
             "app"
+        } else if message.starts_with("adc_button: Calibration Success") {
+            "keys"
+        } else if message.contains("10-display+lvgl") {
+            "display-init"
+        } else if message.starts_with("ble_config: standard advertising as ") {
+            "advertise"
+        } else if message.contains("CW2017 VERSION=0x0F") {
+            "cw2017"
+        } else if message.contains("profile '4.2v_520mah'") {
+            "cell-profile"
+        } else if message.contains("首次有效 SOC:") {
+            "soc"
+        } else if message.contains("每 500ms 直接读取 CW2017 SOC") {
+            "poll"
         } else if message.starts_with("BLE_INIT: BT controller compile version") {
             "ble"
         } else if message.starts_with("I2S_IF: STD: ") && message.contains("sample_rate_hz:") {
@@ -227,12 +270,29 @@ fn milestones(log: &str) -> Vec<(&'static str, i64)> {
     events
 }
 
+const BOOT_CHECKS: &[&str] = &[
+    "app",
+    "keys",
+    "display-init",
+    "ble",
+    "advertise",
+    "cw2017",
+    "cell-profile",
+    "soc",
+    "poll",
+    "rx16",
+    "tx16",
+    "rx24",
+    "tx24",
+    "codec",
+    "ap",
+    "lease",
+];
+
 fn compare_startup(reference: &str, simulated: &str) {
     let real = milestones(reference);
     let model = milestones(simulated);
-    for name in [
-        "app", "ble", "rx16", "tx16", "rx24", "tx24", "codec", "ap", "lease",
-    ] {
+    for &name in BOOT_CHECKS {
         assert!(real.iter().any(|e| e.0 == name), "reference missing {name}");
         assert!(
             model.iter().any(|e| e.0 == name),

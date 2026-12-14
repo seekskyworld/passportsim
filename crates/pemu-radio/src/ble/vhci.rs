@@ -1325,6 +1325,18 @@ impl ModuleHost for BleHost {
                 ..
             } = &mut st;
             let mut entropy = |b: &mut [u8]| g.draw_entropy(RngStream::RADIO_BLE, b);
+            // Device-mode execution can cross a radio deadline by a few
+            // microseconds. Air identifies callbacks by their armed instant.
+            // Deliver at that instant, never consuming a later replacement.
+            let deadline = match tag {
+                air::TIMER_ADVERTISING => air.adv_timer_us,
+                air::TIMER_CONNECTION => air.conn_timer_us,
+                air::TIMER_CENTRAL => air.central_timer_us,
+                _ => None,
+            };
+            let Some(now) = deadline.filter(|&at| at <= now) else {
+                return Vec::new();
+            };
             let out = match tag {
                 air::TIMER_ADVERTISING => {
                     air.on_advertising_timer(controller, central, public, now, &mut entropy)
@@ -2442,6 +2454,29 @@ mod tests {
         assert!(
             scratch.len() > usize::from(pemu_hle::guest_call::GuardProfile::default().max_scratch)
         );
+    }
+
+    #[test]
+    fn late_advertising_callback_rearms_without_consuming_the_next_event() {
+        let mut h = host();
+        let mut g = Guest {
+            now: VTime::from_us(101),
+            ..Default::default()
+        };
+        let mut radio = BleState::default();
+        radio.controller.advertising.enabled = true;
+        radio.air.adv_timer_us = Some(100);
+        let mut bytes = radio.encode();
+        h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
+        let after = BleState::decode(&bytes).unwrap();
+        assert_eq!(after.air.adv_events, 1);
+        assert!(after.air.adv_timer_us.is_some_and(|at| at > 101));
+        assert_eq!(
+            g.sched.next_time(),
+            after.air.adv_timer_us.map(VTime::from_us)
+        );
+        h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
+        assert_eq!(BleState::decode(&bytes).unwrap(), after);
     }
 
     #[test]

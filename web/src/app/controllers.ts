@@ -77,6 +77,13 @@ export class UsbController {
     return usb.usbState(this.state);
   }
 
+  /** Reflect guest power changes and external commands without injecting new USB inputs. */
+  observe(state: usb.UsbState): void {
+    this.state = state;
+    const id = usb.usbState(state);
+    if (this.store.get().id !== id) this.store.set({ id, error: null });
+  }
+
   /** A new machine starts plugged into a host with the port open. */
   reset(): void {
     this.state = usb.DEFAULT_USB;

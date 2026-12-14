@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FULL_SOC, OCV_MV, ROOM_TEMP_C, ocvMv, socMilliAtOcv } from "./battery";
+import { cellReading, MV_RANGE, TEMP_RANGE, FULL_SOC, OCV_MV, ROOM_TEMP_C, ocvMv, socMilliAtOcv } from "./battery";
 
 const BOARD = join(import.meta.dir, "..", "..", "..", "..", "crates", "pemu-board", "src");
 
@@ -40,4 +40,19 @@ describe("the battery card's cell is the board's", () => {
       expect(Math.abs(ocvMv(socMilliAtOcv(mv)) - mv)).toBeLessThanOrEqual(1);
     }
   });
+});
+
+test("the battery card accepts exactly the API bounds", () => {
+  const api = "../../pemu-api/src/commands/env.rs";
+  for (const [unit, range] of [["MV", MV_RANGE], ["TEMP_C", TEMP_RANGE]] as const) {
+    expect<number>(range.min).toBe(Number(rustConst(api, "BATTERY_" + unit + "_MIN")));
+    expect<number>(range.max).toBe(Number(rustConst(api, "BATTERY_" + unit + "_MAX")));
+  }
+});
+
+test("live readings require both supply and USB state", () => {
+  const cell = { socMilli: 50250, mv: 3781, currentMa: -55, usb: false, rail: true, phyOn: true, clientOpen: false };
+  expect(cellReading(JSON.stringify(cell))).toEqual(cell);
+  expect(cellReading(JSON.stringify({ ...cell, rail: undefined }))).toBeNull();
+  expect(cellReading("invalid")).toBeNull();
 });

@@ -179,14 +179,63 @@ impl Machine {
         if effect.card.is_some() {
             self.pending_board_effects += 1;
         }
+        if effect.rail.is_some() || effect.usb.is_some() {
+            self.update_cell();
+        }
         self.check_soc_brownout();
         self.check_gpio_wake();
+    }
+
+    /// Device profile only. Integrate with the previous load before changing
+    /// supply. With the rail off the charger advances lazily on the next edge,
+    /// so an unpowered machine has no endless sequence of wakeups.
+    pub(crate) fn update_cell(&mut self) {
+        use pemu_core::time::VTime;
+        if self.cfg.profile != crate::config::TimingProfileId::Device {
+            return;
+        }
+        let now = self.now();
+        let cell = &mut self.board.battery;
+        cell.advance(now);
+        cell.set_usb_5v(self.board.usb.cable());
+        cell.set_rail_on(self.mcu_powered && self.board.power.state().is_on());
+        if !cell.rail_on() {
+            return;
+        }
+        // Class C instantaneous samples. No inferred RF or speaker activity.
+        cell.load.cpu_permille = if self.hart.wfi { 0 } else { 1000 };
+        cell.load.backlight_permille = self.board.backlight.brightness().scale_value(1000) as u16;
+        let mv = cell.terminal_mv();
+        let mut cx = BoardCx::new(now);
+        let effect = self.board.check_brownout(mv, &mut cx);
+        self.drain_board_cx(&mut cx);
+        if effect.rail.is_some() {
+            self.power_down();
+            self.board.battery.set_rail_on(false);
+            return;
+        }
+        // Follow the BSP's 500 ms sample interval. A USB or rail edge
+        // between samples must not create a second timer.
+        let owner = Owner::Chip(pemu_board::battery::CHIP_ID);
+        if !self
+            .sched
+            .pending()
+            .iter()
+            .any(|(_, _, k)| k.owner == owner)
+            && let Some(at) = now.0.checked_add(VTime::from_ms(500).0)
+        {
+            self.sched
+                .schedule(now, VTime(at), EventKey { owner, tag: 0 });
+        }
     }
 
     /// The MCU rail went down: the hart stops and writable RAM reads back as zeros. UNVERIFIED:
     /// SRAM holds no defined value after a power cycle; zeros are the deterministic choice.
     fn power_down(&mut self) {
         self.mcu_powered = false;
+        if self.cfg.profile == crate::config::TimingProfileId::Device {
+            self.apply_usb_ctrl();
+        }
         // The panel shares the board rail: its glass goes dark, its memory is kept.
         self.board.lcd.set_powered(false);
         self.publish_frame();

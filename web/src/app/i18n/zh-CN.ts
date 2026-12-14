@@ -307,7 +307,11 @@ export const zhCN: Messages = {
   "battery.cell": "电池 {soc}% | {mv} mV | {temp} °C",
   "battery.reads": "固件按自己的节奏读取电量计：演示固件的 Battery 页每秒一次，Passport Keys 每分钟一次，所以屏幕要到下一次读取才会变化。SOC 显示为整数百分比，VCELL 以 0.3125 mV 为步长，可能比设定值低 1 mV。改动 VCELL 后，电量计的 SOC 需要几分钟才能跟上。",
   "battery.disconnected": "已断开：电量计丢失了配置，在固件下次启动重新配置之前读数为 0 %。重新连接后电池为满电。",
-  "battery.note": "C 级：SOC 曲线和掉电阈值均为建模值，并非实测。电池保持此处设定的电量：机器运行时不会充电或放电，插着 USB 线也一样。",
+  "battery.source": "电池",
+  "battery.on": "开机",
+  "battery.off": "已断电",
+  "battery.live": "估算 | {supply} | {rail} | {soc}% | {mv} mV | {current} mA",
+  "battery.note": "设备模式按虚拟时间模拟充放电。电流为正表示充电，为负表示放电。快速模式保持设定电量。电池曲线、负载和断电阈值均为估算值。",
 
   "audio.source": "麦克风来源",
   "audio.source.silence": "无信号",
