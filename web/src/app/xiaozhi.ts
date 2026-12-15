@@ -1,5 +1,3 @@
-export const XIAOZHI = "play-72-r8159";
-
 interface CloudSetup {
   enable(on: boolean): Promise<void>;
   ready(): Promise<boolean>;
@@ -7,8 +5,8 @@ interface CloudSetup {
 }
 
 export async function startCloud(steps: CloudSetup, attempts = 35): Promise<void> {
-  await steps.enable(true);
   try {
+    await steps.enable(true);
     for (let i = 0; i < attempts; i++) {
       if (await steps.ready()) return await steps.setup();
       if (i + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, 100));

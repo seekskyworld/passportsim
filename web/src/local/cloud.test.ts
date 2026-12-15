@@ -24,3 +24,11 @@ test("the relay refuses extra routes and arbitrary TCP targets", () => {
   expect(parseConnect(Buffer.alloc(0))).toBe(false);
   expect([...packet(3,0x1234,Buffer.from([64,0,0,0]))]).toEqual([3,52,18,0,0,64,0,0,0]);
 });
+
+test("the host bridge selects only one pinned HTTPS service", () => {
+  const hello = (host_port: number) => JSON.stringify({ hello: "passportsim-relay", routes: [{ port: 443, host_port }] });
+  expect(acceptsHello(hello(18443))).toBe(true);
+  expect(acceptsHello(hello(17443))).toBe(true);
+  expect(acceptsHello(hello(19443))).toBe(false);
+  expect(acceptsHello(hello(80))).toBe(false);
+});

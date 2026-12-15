@@ -156,6 +156,14 @@ export interface CellReading {
   readonly capacityMah: number;
   readonly usb: boolean;
   readonly clientOpen: boolean;
+  readonly wifi?: {
+    portal: boolean;
+    ip: string | null;
+    attached: boolean;
+    ready: boolean;
+    rx: number;
+    tx: number;
+  } | null;
   readonly phyOn: boolean;
   readonly rail: boolean;
 }

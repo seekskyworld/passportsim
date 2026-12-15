@@ -2,8 +2,33 @@
 // endpoint. Certificate validation and device identity stay inside the firmware.
 import { connect, type Socket } from "node:net";
 import type { ServerWebSocket } from "bun";
+import { connect as tlsConnect } from "node:tls";
+import { networkInterfaces } from "node:os";
+import { services, serviceForPort, type Service } from "../hostNetwork";
 
-export const ROUTE = { port: 443, host_port: 17443 };
+// Check the actual OS-selected route and certificate, with no HTTP request,
+// simulated identity, credentials or firmware traffic.
+export function checkRoute(service: Service): Promise<{ ip: string; device: string }> {
+  const host = services[service].host;
+  return new Promise((resolve, reject) => {
+    const socket = tlsConnect({ host, servername: host, port: 443, family: 4 }, () => {
+      const ip = socket.localAddress;
+      if (socket.authorized && ip) {
+        const device = Object.entries(networkInterfaces()).find(([, addresses]) =>
+          addresses?.some(a => a.address === ip))?.[0] ?? "";
+        resolve({ ip, device });
+      }
+      socket.destroy();
+    });
+    const deadline = setTimeout(() => socket.destroy(), 6000);
+    socket.once("error", () => socket.destroy());
+    socket.once("close", () => {
+      clearTimeout(deadline);
+      reject(Error("network unavailable"));
+    });
+  });
+}
+
 const MAX_STREAMS = 2;
 const MAX_BYTES = 1024 * 1024;
 
@@ -11,19 +36,23 @@ export function allowedUpgrade(host: string | null, origin: string | null, port:
   return host === "127.0.0.1:" + port && origin === "http://" + host;
 }
 
-export function acceptsHello(text: string): boolean {
+function readService(text: string): Service | null {
   try {
     const hello = JSON.parse(text);
     const routes = hello?.routes;
     return hello?.hello === "passportsim-relay" && Array.isArray(routes) && routes.length === 1
-      && routes[0]?.port === ROUTE.port && routes[0]?.host_port === ROUTE.host_port;
+      && routes[0]?.port === 443 ? serviceForPort(routes[0]?.host_port) : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+export function acceptsHello(text: string) {
+  return readService(text) !== null;
+}
+
 export function parseConnect(bytes: Buffer): boolean {
-  return bytes.length === 20 && bytes[0] === 1 && bytes.readUInt16LE(1) === ROUTE.port
+  return bytes.length === 20 && bytes[0] === 1 && bytes.readUInt16LE(1) === 443
     && bytes.subarray(3).equals(Buffer.from("host.emu.internal"));
 }
 
@@ -36,7 +65,7 @@ export function packet(kind: number, stream: number, bytes: Buffer) {
 }
 
 export interface CloudSession {
-  ready: boolean;
+  service: Service | null;
   streams: Map<number, Socket>;
   attempts: number;
 }
@@ -52,8 +81,8 @@ function send(ws: Peer, kind: number, id: number, body: Buffer) {
 
 function open(ws: Peer, id: number) {
   const state = ws.data;
-  // Neither the URL, nor the firmware, nor a WISP field chooses a host or port.
-  const socket = connect({ host: "api.tenclass.net", port: 443, family: 4 });
+  if (!state.service) return;
+  const socket = connect({ host: services[state.service].host, port: 443, family: 4 });
   state.streams.set(id, socket);
   socket.setTimeout(15000, () => socket.destroy());
   socket.on("connect", () => send(ws, 3, id, credit));
@@ -82,10 +111,11 @@ export const cloudSocket = {
   idleTimeout: 90,
   message(ws: Peer, data: string | Buffer) {
     const state = ws.data;
-    if (!state.ready) {
-      if (typeof data !== "string" || !acceptsHello(data)) return ws.close(1008, "route refused");
-      state.ready = true;
-      ws.sendText(JSON.stringify({ ready: true, routes: [ROUTE], buffer: 64 }));
+    if (!state.service) {
+      state.service = typeof data === "string" ? readService(data) : null;
+      if (!state.service) return ws.close(1008, "route refused");
+      const route = { port: 443, host_port: services[state.service].hostPort };
+      ws.sendText(JSON.stringify({ ready: true, routes: [route], buffer: 64 }));
       send(ws, 3, 0, credit);
       return;
     }

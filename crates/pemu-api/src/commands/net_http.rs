@@ -87,6 +87,25 @@ pub fn live_bridge_tick(session: &mut Session, first: bool) -> bool {
     true
 }
 
+/// A read-only board indicator. Expose neither SSIDs nor packet contents.
+pub fn board_network(machine: &pemu_machine::Machine) -> Option<serde_json::Value> {
+    let state = WifiState::decode(machine.radio_module_state(MODULE)?).ok()?;
+    let lan = &state.lan;
+    let address = lan
+        .leases
+        .iter()
+        .find(|l| l.bound && l.mac == state.sta_mac)
+        .map(|l| dotted(l.ip));
+    Some(serde_json::json!({
+        "portal": state.portal_ready(),
+        "ip": if state.peer.is_some() { address } else { None },
+        "attached": lan.bridge.attached,
+        "ready": lan.bridge.credit0 != 0,
+        "rx": lan.bridge.counters.bytes_in,
+        "tx": lan.bridge.counters.bytes_out,
+    }))
+}
+
 /// `Ok(None)` when the machine holds none: no Wi-Fi module, or one not reached yet.
 pub fn wifi_state(session: &mut Session) -> Result<Option<WifiState>, ApiError> {
     let Some(bytes) = session.machine().radio_module_state(MODULE) else {

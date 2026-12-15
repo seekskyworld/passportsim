@@ -1095,6 +1095,7 @@ impl Instance {
                     "usb": m.board().usb.cable(),
                     "clientOpen": m.board().usb.client_open(),
                     "phyOn": m.board().usb.phy_on(),
+                    "wifi": pemu_api::commands::net_http::board_network(m),
                     "rail": m.board().power.state().is_on(),
                 }))
             }

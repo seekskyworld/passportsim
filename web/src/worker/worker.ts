@@ -2,6 +2,7 @@
 // posts back what the UI needs. The decisions live in `session.ts`, `pacing.ts`, `ring.ts`,
 // `renderer.ts` and `playback.ts`, which have no `self` and are tested directly.
 
+import { serviceForPort } from "../hostNetwork";
 import type { PcmPump } from "../audio/playback";
 import {
   PortSource,
@@ -439,7 +440,7 @@ export function startWorker(
       });
       return;
     }
-    const cloudRoute = bridge.routes.length === 1 && bridge.routes[0]?.port === 443 && bridge.routes[0].hostPort === 17443;
+    const cloudRoute = bridge.routes.length === 1 && bridge.routes[0]?.port === 443 && serviceForPort(bridge.routes[0].hostPort) !== null;
     if (!bridge.attached || (cloudPort !== null && !cloudRoute)) {
       if (relay) {
         relay.close();

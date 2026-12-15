@@ -6,7 +6,7 @@ import { LiveMic, type MicHost } from "./liveMic";
 import { sha256Hex } from "./play";
 import { cellReading, type CellReading } from "./panels/battery";
 import { boardConfig, STANDARD_IMAGE } from "./board";
-import { XIAOZHI } from "./xiaozhi";
+import type { Service } from "../hostNetwork";
 import { CommandClient, type CommandTransport } from "../api/client";
 import type { ClockArgs, CommandName, SerialChannel, WebCommands } from "../api/commands";
 import { defaultShell, type Shell } from "../api/argv";
@@ -155,6 +155,7 @@ export interface PageModel {
   readonly initialConfig: string;
   readonly mic: LiveMic;
   readonly cell: Store<CellReading | null>;
+  readonly service: Store<Service>;
   readonly cloud: Store<"unavailable" | "off" | "on" | "lost">;
   readonly preview: Store<string | null>;
   readonly ctx: CardContext;
@@ -294,6 +295,7 @@ export function createPage(deps: PageDeps): Page {
 
   const mic = new LiveMic(deps.micHost ?? (() => null), (on) => deps.toWorker({ type: on ? "micStart" : "micEnd" }));
   const cell = new Store<CellReading | null>(null);
+  const service = new Store<Service>("passport");
   const cloud = new Store<"unavailable" | "off" | "on" | "lost">("unavailable");
   const storage = safeStorage(deps.storage ?? (() => null));
   const search = deps.search ?? "";
@@ -477,10 +479,11 @@ export function createPage(deps: PageDeps): Page {
     await client.tryCall("clock", { op: "pause" });
     machine += 1;
     holds.clear();
-    const verified = name === XIAOZHI && assets?.length === 1 && assets[0] &&
+    const verified = assets?.length === 1 && assets[0]?.kind === LoadKind.MergedFlash && assets[0].bytes.length === 5_687_560 &&
       await sha256Hex(assets[0].bytes) === "bf7418b79dab9c7f6c4fb7c0340cbffd3d85afcf29156ca682e023de2f02cfdf";
     cell.set(null);
-    cloud.set(verified && globalThis.location?.origin === "http://127.0.0.1:4173" ? "off" : "unavailable");
+    service.set(verified ? "xiaozhi" : "passport");
+    cloud.set(globalThis.location?.origin === "http://127.0.0.1:4173" ? "off" : "unavailable");
     const token = `load-${machine}`;
     deps.toWorker({ type: "mode", mode: { kind: "Paused" } });
     const ports = deps.audioPorts?.() ?? null;
@@ -813,6 +816,7 @@ export function createPage(deps: PageDeps): Page {
     initialConfig: config(bundledImage),
     mic,
     cell,
+    service,
     cloud,
     preview: new Store(new URLSearchParams(search).get("install")),
     ctx,

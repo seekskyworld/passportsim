@@ -263,15 +263,28 @@ impl Lan {
                 match urepr.dst_port {
                     smoltcp::wire::DHCP_SERVER_PORT => self.dhcp(now_us, udp.payload()),
                     services::DNS_PORT if to_gateway => {
-                        let cloud = self.bridge.attached
-                            && matches!(
-                                self.bridge.routes.as_slice(),
-                                [pemu_core::input::NetRoute {
-                                    port: 443,
-                                    host_port: 17443
-                                }]
-                            );
-                        let answer = services::dns_for_route(udp.payload(), cloud)?;
+                        let host = match (self.bridge.attached, self.bridge.routes.as_slice()) {
+                            (
+                                true,
+                                [
+                                    pemu_core::input::NetRoute {
+                                        port: 443,
+                                        host_port: 17443,
+                                    },
+                                ],
+                            ) => Some("api.tenclass.net"),
+                            (
+                                true,
+                                [
+                                    pemu_core::input::NetRoute {
+                                        port: 443,
+                                        host_port: 18443,
+                                    },
+                                ],
+                            ) => Some("ai-passport.folotoy.cn"),
+                            _ => None,
+                        };
+                        let answer = services::dns_for_route(udp.payload(), host)?;
                         self.counters.dns_answers += 1;
                         let datagram = udp_datagram(
                             GATEWAY_IP,
@@ -1283,7 +1296,17 @@ mod tests {
         assert_eq!(a[3] & 15, 0);
         assert_eq!(&a[a.len() - 4..], &GATEWAY_IP);
         assert_eq!(answer(&mut lan, "other.tenclass.net")[3] & 15, 3);
+        let site = "ai-passport.folotoy.cn";
+        assert_eq!(answer(&mut lan, site)[3] & 15, 3);
+        lan.bridge_attach(&[NetRoute {
+            port: 443,
+            host_port: 18443,
+        }]);
+        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
+        assert_eq!(answer(&mut lan, site)[3] & 15, 0);
+        assert_eq!(answer(&mut lan, "elsewhere.folotoy.cn")[3] & 15, 3);
         lan.bridge_detach();
+        assert_eq!(answer(&mut lan, site)[3] & 15, 3);
         assert_eq!(answer(&mut lan, name)[3] & 15, 3);
     }
 

@@ -77,12 +77,12 @@ const CLASS_IN: u16 = 1;
 /// drops. A non-`A` question for a zone name gets an empty `NOERROR`, a name outside it
 /// `NXDOMAIN`.
 pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
-    dns_for_route(query, false)
+    dns_for_route(query, None)
 }
 
-/// The optional local XiaoZhi carrier handles only the OTA service. The
+/// One explicitly selected HTTPS destination can use the host carrier. The
 /// simulated resolver never sends a DNS question to the host.
-pub(super) fn dns_for_route(query: &[u8], cloud: bool) -> Option<Vec<u8>> {
+pub(super) fn dns_for_route(query: &[u8], host: Option<&str>) -> Option<Vec<u8>> {
     if query.len() < 12 {
         return None;
     }
@@ -112,7 +112,7 @@ pub(super) fn dns_for_route(query: &[u8], cloud: bool) -> Option<Vec<u8>> {
     let qclass = u16::from_be_bytes([*query.get(at + 2)?, *query.get(at + 3)?]);
     let question_end = at + 4;
     let name = labels.join(".");
-    let cloud_name = cloud && name == "api.tenclass.net";
+    let cloud_name = host == Some(name.as_str());
     let found = if cloud_name {
         Some(GATEWAY_IP)
     } else {

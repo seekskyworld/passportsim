@@ -14,6 +14,7 @@ import { ZOOMS, type Zoom } from "../prefs";
 import { displayNotice, RAIL_ONLY_STATES, USB_STATES, type SkinStatus } from "../skin";
 import type { Translate } from "../i18n";
 import type { DisplayState } from "../../gl/sink";
+import { HostNetwork } from "./HostNetwork";
 import { DeviceBody } from "./DeviceBody";
 import { usePage, useStore, useT } from "./hooks";
 import { StopNotice } from "./notices";
@@ -23,6 +24,7 @@ export function Device() {
   const { mode, zoom } = useStore(page.prefs);
   const t = useT();
   const fit = useStore(page.layout).device;
+  const generation = useStore(page.generation);
   return (
     <section
       aria-label={t("device.label")}
@@ -32,6 +34,7 @@ export function Device() {
       data-zoom={zoom}
     >
       <DeviceBody fit={fit} gutter={LABEL_GUTTER_PX} />
+      <HostNetwork key={generation} generation={generation} />
       <StopNotice />
       <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
         <KeyHints t={t} />
