@@ -32,6 +32,8 @@ pub mod kind {
     /// Server: buffer credit, in packets.
     pub const CONTINUE: u8 = 0x03;
     pub const CLOSE: u8 = 0x04;
+    /// Browser uplink extension, stream zero. The return path is carried in each datagram.
+    pub const DATAGRAM: u8 = 0x05;
 }
 
 pub mod reason {
@@ -153,16 +155,31 @@ snap_struct!(Bridge {
     counters
 });
 
+/// Reserved browser uplink descriptor, not a listener or a TCP port forward.
+/// Ordinary daemon routes retain their existing gateway-only semantics.
+pub const UPLINK: NetRoute = NetRoute {
+    port: 65535,
+    host_port: 65534,
+};
+
 impl Bridge {
+    pub fn uplink(&self) -> bool {
+        self.attached && self.routes == [UPLINK]
+    }
+
     pub fn routes_port(&self, port: u16) -> bool {
         self.attached && self.routes.iter().any(|r| r.port == port)
     }
 
     pub fn open(&mut self, port: u16) -> u32 {
+        self.open_to(port, HOST_NAME)
+    }
+
+    pub fn open_to(&mut self, port: u16, address: &str) -> u32 {
         let stream = self.next_stream.max(1);
         self.next_stream = stream.wrapping_add(1).max(1);
         self.counters.connects += 1;
-        self.push(connect(stream, port, HOST_NAME));
+        self.push(connect(stream, port, address));
         stream
     }
 

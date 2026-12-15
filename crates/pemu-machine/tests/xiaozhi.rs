@@ -2,7 +2,7 @@
 #![cfg(feature = "bundled-rom")]
 
 use pemu_core::{
-    input::{ButtonId, EnvChange, InputEvent, NetRoute, WifiAp},
+    input::{ButtonId, EnvChange, InputEvent, WifiAp},
     time::VTime,
 };
 use pemu_hle::image_symbols::ModuleCheck;
@@ -66,10 +66,7 @@ fn check_boot(profile: TimingProfileId, cloud: bool) {
                 At::Vt(VTime::from_ms(9400)),
                 InputEvent::Env(EnvChange::WifiBridge {
                     attached: true,
-                    routes: vec![NetRoute {
-                        port: 443,
-                        host_port: 17443,
-                    }],
+                    routes: vec![bridge::UPLINK],
                 }),
             )
             .unwrap();
@@ -168,10 +165,32 @@ fn check_boot(profile: TimingProfileId, cloud: bool) {
         for packet in packets {
             let (kind, stream, body) = bridge::decode(&packet).unwrap();
             match kind {
+                bridge::kind::DATAGRAM if body.get(16..18) == Some(&[0, 53]) => {
+                    // Return an A record locally. Other datagrams never leave the test.
+                    let mut reply = body.to_vec();
+                    assert!(reply.len() > 34);
+                    reply[20..22].copy_from_slice(&[0x81, 0x80]);
+                    if reply.ends_with(&[0, 1, 0, 1]) {
+                        reply[24..26].copy_from_slice(&[0, 1]);
+                        reply.extend_from_slice(&[
+                            0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 203, 0, 113, 7,
+                        ]);
+                    }
+                    machine
+                        .input(
+                            At::Now,
+                            InputEvent::NetFrame {
+                                seq,
+                                data: bridge::encode(bridge::kind::DATAGRAM, 0, &reply),
+                            },
+                        )
+                        .unwrap();
+                    seq += 1;
+                }
                 bridge::kind::CONNECT => {
                     assert_eq!(
                         bridge::parse_connect(body),
-                        Some((bridge::STREAM_TCP, 443, bridge::HOST_NAME.into()))
+                        Some((bridge::STREAM_TCP, 443, "203.0.113.7".into()))
                     );
                     machine
                         .input(

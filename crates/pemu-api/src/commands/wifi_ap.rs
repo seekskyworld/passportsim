@@ -274,7 +274,11 @@ pub fn wifi_ap_on(session: &mut Session, args: &WifiApArgs) -> Result<Output, Ap
     let now = session.now();
     session.run_until(now);
     let state = wifi_state(session)?;
-    let ready = state.as_ref().is_some_and(|st| st.portal_ready());
+    // The shared AP can be advertised to a station before a setup portal
+    // exists. The virtual phone itself still requires a live portal.
+    let ready = state
+        .as_ref()
+        .is_some_and(|st| st.portal_ready() || st.lan.bridge.uplink());
     let air = state.map(|st| st.aps).unwrap_or_default();
     let (next, what) = apply(&air, args)?;
     if args.ssid.is_some() {

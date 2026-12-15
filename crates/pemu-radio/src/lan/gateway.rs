@@ -89,6 +89,19 @@ pub struct TcpConn {
     pub host_closed: bool,
 }
 
+impl TcpConn {
+    // The serialized request buffer belongs to the scripted HTTP service only.
+    // On live streams it holds the remote IPv4 endpoint instead, retaining the
+    // existing snapshot layout. Empty means a classic gateway port forward.
+    fn local_ip(&self) -> [u8; 4] {
+        if self.stream == 0 {
+            GATEWAY_IP
+        } else {
+            self.request.as_slice().try_into().unwrap_or(GATEWAY_IP)
+        }
+    }
+}
+
 snap_struct!(TcpConn {
     peer_mac,
     peer_ip,
@@ -244,7 +257,12 @@ impl Lan {
         let dst = repr.dst_addr.octets();
         let to_gateway = dst == GATEWAY_IP;
         let broadcast = dst == [255, 255, 255, 255] || dst == [10, 23, 0, 255];
-        if !to_gateway && !broadcast {
+        let routed = self.bridge.uplink()
+            && !to_gateway
+            && !broadcast
+            && !repr.dst_addr.is_multicast()
+            && dst[..3] != GATEWAY_IP[..3];
+        if !to_gateway && !broadcast && !routed {
             // Another host: the LAN has none, and only the bridge routes off it.
             return None;
         }
@@ -261,30 +279,14 @@ impl Lan {
                 )
                 .ok()?;
                 match urepr.dst_port {
-                    smoltcp::wire::DHCP_SERVER_PORT => self.dhcp(now_us, udp.payload()),
+                    smoltcp::wire::DHCP_SERVER_PORT if !routed => self.dhcp(now_us, udp.payload()),
                     services::DNS_PORT if to_gateway => {
-                        let host = match (self.bridge.attached, self.bridge.routes.as_slice()) {
-                            (
-                                true,
-                                [
-                                    pemu_core::input::NetRoute {
-                                        port: 443,
-                                        host_port: 17443,
-                                    },
-                                ],
-                            ) => Some("api.tenclass.net"),
-                            (
-                                true,
-                                [
-                                    pemu_core::input::NetRoute {
-                                        port: 443,
-                                        host_port: 18443,
-                                    },
-                                ],
-                            ) => Some("ai-passport.folotoy.cn"),
-                            _ => None,
-                        };
-                        let answer = services::dns_for_route(udp.payload(), host)?;
+                        let answer = services::dns_answer(udp.payload())?;
+                        // Preserve local names even when online. Send only unknown
+                        // queries to the OS resolver through the live carrier.
+                        if self.bridge.uplink() && answer[3] & 15 == 3 {
+                            return self.forward_udp(src_mac, src, dst, urepr, udp.payload());
+                        }
                         self.counters.dns_answers += 1;
                         let datagram = udp_datagram(
                             GATEWAY_IP,
@@ -300,6 +302,7 @@ impl Lan {
                             &datagram,
                         )])
                     }
+                    _ if routed => self.forward_udp(src_mac, src, dst, urepr, udp.payload()),
                     _ => None,
                 }
             }
@@ -328,9 +331,53 @@ impl Lan {
                     &bytes,
                 )])
             }
-            IpProtocol::Tcp if to_gateway => self.tcp(src_mac, src, body),
+            IpProtocol::Tcp if to_gateway || routed => self.tcp(src_mac, src, dst, body),
             _ => None,
         }
+    }
+
+    // Guest MAC, guest IPv4, peer IPv4, guest and peer ports (big endian).
+    // The relay echoes this tuple on replies, including asynchronous DNS.
+    fn forward_udp(
+        &mut self,
+        mac: [u8; 6],
+        src: [u8; 4],
+        dst: [u8; 4],
+        udp: UdpRepr,
+        data: &[u8],
+    ) -> Option<Vec<Vec<u8>>> {
+        if data.len() > 1472 {
+            return None;
+        }
+        let mut body = Vec::with_capacity(18 + data.len());
+        body.extend_from_slice(&mac);
+        body.extend_from_slice(&src);
+        body.extend_from_slice(&dst);
+        body.extend_from_slice(&udp.src_port.to_be_bytes());
+        body.extend_from_slice(&udp.dst_port.to_be_bytes());
+        body.extend_from_slice(data);
+        self.bridge.counters.bytes_out += data.len() as u64;
+        self.bridge
+            .push(bridge::encode(bridge::kind::DATAGRAM, 0, &body));
+        Some(Vec::new())
+    }
+
+    fn udp_reply(&mut self, body: &[u8]) -> Option<Vec<u8>> {
+        if !(18..=1490).contains(&body.len()) {
+            return None;
+        }
+        let mac = body[..6].try_into().ok()?;
+        let guest = body[6..10].try_into().ok()?;
+        let peer = body[10..14].try_into().ok()?;
+        let guest_port = u16::from_be_bytes([body[14], body[15]]);
+        let peer_port = u16::from_be_bytes([body[16], body[17]]);
+        let data = &body[18..];
+        if peer_port == services::DNS_PORT {
+            self.counters.dns_answers += 1;
+        }
+        self.bridge.counters.bytes_in += data.len() as u64;
+        let datagram = udp_datagram(peer, guest, peer_port, guest_port, data);
+        Some(self.ipv4_from(peer, mac, guest, IpProtocol::Udp, &datagram))
     }
 
     /// The DHCP server (RFC 2131). DISCOVER gets an OFFER, REQUEST of that address an ACK, of any
@@ -487,21 +534,30 @@ impl Lan {
     /// acknowledges. The server never closes first (HTTP/1.1 keeps the connection). The link is
     /// lossless, so nothing is retransmitted; a frame the guest's RX capacity drops is recovered by
     /// the guest's own retransmission.
-    fn tcp(&mut self, src_mac: [u8; 6], src: [u8; 4], body: &[u8]) -> Option<Vec<Vec<u8>>> {
+    fn tcp(
+        &mut self,
+        src_mac: [u8; 6],
+        src: [u8; 4],
+        dst: [u8; 4],
+        body: &[u8],
+    ) -> Option<Vec<Vec<u8>>> {
         let caps = ChecksumCapabilities::default();
         let packet = TcpPacket::new_checked(body).ok()?;
         let seg = TcpRepr::parse(
             &packet,
             &IpAddress::Ipv4(ip(src)),
-            &IpAddress::Ipv4(ip(GATEWAY_IP)),
+            &IpAddress::Ipv4(ip(dst)),
             &caps,
         )
         .ok()?;
         let at = self.tcp.iter().position(|c| {
-            c.peer_ip == src && c.peer_port == seg.src_port && c.local_port == seg.dst_port
+            c.peer_ip == src
+                && c.local_ip() == dst
+                && c.peer_port == seg.src_port
+                && c.local_port == seg.dst_port
         });
         let Some(at) = at else {
-            return Some(self.tcp_unconnected(src_mac, src, &seg));
+            return Some(self.tcp_unconnected(src_mac, src, dst, &seg));
         };
         if seg.control == TcpControl::Rst {
             let conn = self.tcp.remove(at);
@@ -605,13 +661,19 @@ impl Lan {
     /// all out and either side has closed. Returns whether anything was sent (which acknowledges
     /// everything received).
     fn flush(&mut self, conn: &mut TcpConn, out: &mut Vec<Vec<u8>>) -> bool {
-        let sent_so_far = |c: &TcpConn| c.snd_nxt.wrapping_sub(c.iss.wrapping_add(1)) as usize;
         if conn.state == tcp_state::SYN_PENDING || conn.state == tcp_state::SYN_RECEIVED {
             return false;
         }
+        // Live streams can outlast a 32-bit sequence wrap. Keep only the
+        // unsent suffix; scripted HTTP keeps its original snapshot layout.
+        let live = conn.stream != 0;
+        let mut off = if live {
+            0
+        } else {
+            conn.snd_nxt.wrapping_sub(conn.iss.wrapping_add(1)) as usize
+        };
         let mut sent = false;
         loop {
-            let off = sent_so_far(conn);
             if off >= conn.response.len() || conn.fin_sent {
                 break;
             }
@@ -625,16 +687,20 @@ impl Lan {
             }
             let data = conn.response[off..off + len].to_vec();
             out.push(self.segment(conn, conn.snd_nxt, TcpControl::Psh, &data));
+            off += len;
             conn.snd_nxt = conn.snd_nxt.wrapping_add(len as u32);
             sent = true;
         }
         let closing = conn.fin_received || (conn.stream != 0 && conn.host_closed);
-        if closing && !conn.fin_sent && sent_so_far(conn) >= conn.response.len() {
+        if closing && !conn.fin_sent && off >= conn.response.len() {
             out.push(self.segment(conn, conn.snd_nxt, TcpControl::Fin, &[]));
             conn.snd_nxt = conn.snd_nxt.wrapping_add(1);
             conn.fin_sent = true;
             conn.state = tcp_state::LAST_ACK;
             sent = true;
+        }
+        if live {
+            conn.response.drain(..off);
         }
         sent
     }
@@ -675,6 +741,14 @@ impl Lan {
         };
         let credit =
             |p: &[u8]| (p.len() >= 4).then(|| u32::from_le_bytes([p[0], p[1], p[2], p[3]]));
+        if stream == 0
+            && kind == bridge::kind::DATAGRAM
+            && self.bridge.uplink()
+            && let Some(frame) = self.udp_reply(payload)
+        {
+            self.counters.frames_out += 1;
+            return vec![frame];
+        }
         if stream == 0 {
             match (kind, credit(payload)) {
                 (bridge::kind::CONTINUE, Some(c)) => self.bridge.credit0 = c,
@@ -702,6 +776,14 @@ impl Lan {
             },
             bridge::kind::DATA => {
                 self.bridge.counters.bytes_in += payload.len() as u64;
+                if conn.response.len() + payload.len() > 1024 * 1024 {
+                    // Never truncate a byte stream silently if a peer stalls.
+                    self.bridge
+                        .push(bridge::close(stream, bridge::reason::THROTTLED));
+                    out.push(self.reset(&conn));
+                    self.counters.frames_out += out.len() as u64;
+                    return out;
+                }
                 if !conn.fin_sent {
                     conn.response.extend_from_slice(payload);
                 }
@@ -736,12 +818,17 @@ impl Lan {
         &mut self,
         src_mac: [u8; 6],
         src: [u8; 4],
+        dst: [u8; 4],
         seg: &TcpRepr<'_>,
     ) -> Vec<Vec<u8>> {
         if seg.control == TcpControl::Rst {
             return Vec::new();
         }
-        let bridged = self.bridge.routes_port(seg.dst_port);
+        let bridged = if self.bridge.uplink() {
+            dst != GATEWAY_IP
+        } else {
+            self.bridge.routes_port(seg.dst_port)
+        };
         if seg.control == TcpControl::Syn
             && seg.ack_number.is_none()
             && (bridged || seg.dst_port == services::HTTP_PORT)
@@ -769,7 +856,12 @@ impl Lan {
             if bridged {
                 let mut conn = conn;
                 conn.state = tcp_state::SYN_PENDING;
-                conn.stream = self.bridge.open(seg.dst_port);
+                conn.stream = if dst == GATEWAY_IP {
+                    self.bridge.open(seg.dst_port)
+                } else {
+                    conn.request.extend_from_slice(&dst);
+                    self.bridge.open_to(seg.dst_port, &ip(dst).to_string())
+                };
                 conn.credit = self.bridge.credit0;
                 self.tcp.push(conn);
                 return Vec::new();
@@ -799,8 +891,8 @@ impl Lan {
             timestamp: None,
             payload: &[],
         };
-        let bytes = tcp_bytes(&rst, src);
-        vec![self.ipv4_frame(src_mac, src, IpProtocol::Tcp, &bytes)]
+        let bytes = tcp_bytes(&rst, dst, src);
+        vec![self.ipv4_from(dst, src_mac, src, IpProtocol::Tcp, &bytes)]
     }
 
     fn segment(&mut self, conn: &TcpConn, seq: u32, control: TcpControl, data: &[u8]) -> Vec<u8> {
@@ -818,8 +910,14 @@ impl Lan {
             timestamp: None,
             payload: data,
         };
-        let bytes = tcp_bytes(&repr, conn.peer_ip);
-        self.ipv4_frame(conn.peer_mac, conn.peer_ip, IpProtocol::Tcp, &bytes)
+        let bytes = tcp_bytes(&repr, conn.local_ip(), conn.peer_ip);
+        self.ipv4_from(
+            conn.local_ip(),
+            conn.peer_mac,
+            conn.peer_ip,
+            IpProtocol::Tcp,
+            &bytes,
+        )
     }
 
     fn ipv4_frame(
@@ -829,8 +927,19 @@ impl Lan {
         protocol: IpProtocol,
         payload: &[u8],
     ) -> Vec<u8> {
+        self.ipv4_from(GATEWAY_IP, dst_mac, dst_ip, protocol, payload)
+    }
+
+    fn ipv4_from(
+        &mut self,
+        src: [u8; 4],
+        dst_mac: [u8; 6],
+        dst_ip: [u8; 4],
+        protocol: IpProtocol,
+        payload: &[u8],
+    ) -> Vec<u8> {
         let repr = Ipv4Repr {
-            src_addr: ip(GATEWAY_IP),
+            src_addr: ip(src),
             dst_addr: ip(dst_ip),
             next_header: protocol,
             payload_len: payload.len(),
@@ -878,11 +987,11 @@ fn udp_datagram(src: [u8; 4], dst: [u8; 4], sport: u16, dport: u16, data: &[u8])
     bytes
 }
 
-fn tcp_bytes(repr: &TcpRepr<'_>, dst: [u8; 4]) -> Vec<u8> {
+fn tcp_bytes(repr: &TcpRepr<'_>, src: [u8; 4], dst: [u8; 4]) -> Vec<u8> {
     let mut bytes = vec![0u8; repr.buffer_len()];
     repr.emit(
         &mut TcpPacket::new_unchecked(&mut bytes[..]),
-        &IpAddress::Ipv4(ip(GATEWAY_IP)),
+        &IpAddress::Ipv4(ip(src)),
         &IpAddress::Ipv4(ip(dst)),
         &ChecksumCapabilities::default(),
     );
@@ -1095,6 +1204,17 @@ mod tests {
             data: &[u8],
             dport: u16,
         ) -> Vec<Vec<u8>> {
+            self.send_to(lan, control, data, dport, GATEWAY_IP)
+        }
+
+        fn send_to(
+            &mut self,
+            lan: &mut Lan,
+            control: TcpControl,
+            data: &[u8],
+            dport: u16,
+            dst: [u8; 4],
+        ) -> Vec<Vec<u8>> {
             let repr = TcpRepr {
                 src_port: self.port,
                 dst_port: dport,
@@ -1113,14 +1233,14 @@ mod tests {
             repr.emit(
                 &mut TcpPacket::new_unchecked(&mut bytes[..]),
                 &IpAddress::Ipv4(ip(POOL_START)),
-                &IpAddress::Ipv4(ip(GATEWAY_IP)),
+                &IpAddress::Ipv4(ip(dst)),
                 &ChecksumCapabilities::default(),
             );
             self.seq = self.seq.wrapping_add(seq_len(control, data.len()));
             let frame = from_sta(
                 GATEWAY_MAC,
                 EthernetProtocol::Ipv4,
-                &sta_ipv4(POOL_START, GATEWAY_IP, IpProtocol::Tcp, &bytes),
+                &sta_ipv4(POOL_START, dst, IpProtocol::Tcp, &bytes),
             );
             lan.input(0, &frame)
         }
@@ -1257,57 +1377,45 @@ mod tests {
     }
 
     #[test]
-    fn xiaozhi_dns_requires_the_dedicated_live_route() {
-        use pemu_core::input::NetRoute;
-        fn answer(lan: &mut Lan, name: &str) -> Vec<u8> {
-            let mut q = vec![0xAB, 0xCD, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-            for label in name.split('.') {
-                q.push(label.len() as u8);
-                q.extend_from_slice(label.as_bytes());
-            }
-            q.extend_from_slice(&[0, 0, 1, 0, 1]);
-            let udp = udp_datagram(POOL_START, GATEWAY_IP, 5353, services::DNS_PORT, &q);
-            let frame = from_sta(
+    fn online_dns_and_datagrams_keep_their_endpoints_and_checksums() {
+        let mut lan = Lan::default();
+        let q = b"\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03org\x00\x00\x01\x00\x01";
+        let frame = |dst, port| {
+            from_sta(
                 GATEWAY_MAC,
                 EthernetProtocol::Ipv4,
-                &sta_ipv4(POOL_START, GATEWAY_IP, IpProtocol::Udp, &udp),
-            );
-            let out = lan.input(0, &frame);
+                &sta_ipv4(
+                    POOL_START,
+                    dst,
+                    IpProtocol::Udp,
+                    &udp_datagram(POOL_START, dst, 53100, port, q),
+                ),
+            )
+        };
+        assert_eq!(lan.input(0, &frame(GATEWAY_IP, 53)).len(), 1);
+        assert!(lan.bridge.out.is_empty());
+        lan.bridge_attach(&[bridge::UPLINK]);
+        for (dst, port) in [(GATEWAY_IP, 53), ([8, 8, 8, 8], 123), ([1, 1, 1, 1], 55555)] {
+            assert!(lan.input(0, &frame(dst, port)).is_empty());
+            let req = lan.bridge.out.last().unwrap().clone();
+            let (kind, stream, body) = bridge::decode(&req).unwrap();
+            assert_eq!((kind, stream), (bridge::kind::DATAGRAM, 0));
+            assert_eq!(&body[18..], q);
+            let out = lan.bridge_packet(lan.bridge.next_seq, &req);
             let eth = EthernetFrame::new_checked(&out[0][..]).unwrap();
-            let ip = Ipv4Packet::new_checked(eth.payload()).unwrap();
-            UdpPacket::new_checked(ip.payload())
-                .unwrap()
-                .payload()
-                .to_vec()
+            let packet = Ipv4Packet::new_checked(eth.payload()).unwrap();
+            assert_eq!(packet.src_addr(), ip(dst));
+            assert!(packet.verify_checksum());
+            let udp = UdpPacket::new_checked(packet.payload()).unwrap();
+            assert_eq!((udp.src_port(), udp.dst_port()), (port, 53100));
+            assert!(
+                udp.verify_checksum(&IpAddress::Ipv4(ip(dst)), &IpAddress::Ipv4(ip(POOL_START)))
+            );
         }
-        let mut lan = Lan::default();
-        let name = "api.tenclass.net";
-        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
-        lan.bridge_attach(&[NetRoute {
-            port: 443,
-            host_port: 443,
-        }]);
-        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
-        lan.bridge_attach(&[NetRoute {
-            port: 443,
-            host_port: 17443,
-        }]);
-        let a = answer(&mut lan, name);
-        assert_eq!(a[3] & 15, 0);
-        assert_eq!(&a[a.len() - 4..], &GATEWAY_IP);
-        assert_eq!(answer(&mut lan, "other.tenclass.net")[3] & 15, 3);
-        let site = "ai-passport.folotoy.cn";
-        assert_eq!(answer(&mut lan, site)[3] & 15, 3);
-        lan.bridge_attach(&[NetRoute {
-            port: 443,
-            host_port: 18443,
-        }]);
-        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
-        assert_eq!(answer(&mut lan, site)[3] & 15, 0);
-        assert_eq!(answer(&mut lan, "elsewhere.folotoy.cn")[3] & 15, 3);
+        let late = lan.bridge.out.last().unwrap().clone();
         lan.bridge_detach();
-        assert_eq!(answer(&mut lan, site)[3] & 15, 3);
-        assert_eq!(answer(&mut lan, name)[3] & 15, 3);
+        assert!(lan.bridge_packet(4, &late).is_empty());
+        assert!(lan.input(0, &frame([8, 8, 8, 8], 123)).is_empty());
     }
 
     #[test]
@@ -1389,6 +1497,56 @@ mod tests {
                 (k, s, body.to_vec())
             })
             .collect()
+    }
+
+    #[test]
+    fn routed_tcp_demultiplexes_same_ports_and_drains_live_responses() {
+        let mut lan = Lan::default();
+        lan.bridge_attach(&[bridge::UPLINK]);
+        let mut cursor = 0;
+        let mut seq = 0;
+        for dst in [[203, 0, 113, 7], [203, 0, 113, 8]] {
+            let mut c = Client {
+                seq: 100,
+                ack: 0,
+                port: 49120,
+            };
+            assert!(
+                c.send_to(&mut lan, TcpControl::Syn, &[], 8883, dst)
+                    .is_empty()
+            );
+            let out = sent(&lan, &mut cursor);
+            let stream = out[0].1;
+            assert_eq!(
+                bridge::parse_connect(&out[0].2),
+                Some((bridge::STREAM_TCP, 8883, ip(dst).to_string()))
+            );
+            let synack = lan.bridge_packet(seq, &bridge::continue_(stream, 32));
+            seq += 1;
+            assert_eq!(c.take(&synack[0]).0, TcpControl::Syn);
+            c.send_to(&mut lan, TcpControl::None, &[], 8883, dst);
+            let frames = lan.bridge_packet(
+                seq,
+                &bridge::encode(bridge::kind::DATA, stream, &[42; 6000]),
+            );
+            seq += 1;
+            let n: usize = frames
+                .iter()
+                .map(|frame| {
+                    let eth = EthernetFrame::new_checked(&frame[..]).unwrap();
+                    assert_eq!(
+                        Ipv4Packet::new_checked(eth.payload()).unwrap().src_addr(),
+                        ip(dst)
+                    );
+                    c.take(frame).1.len()
+                })
+                .sum();
+            assert_eq!(n, 5760);
+            let tail = c.send_to(&mut lan, TcpControl::None, &[], 8883, dst);
+            assert_eq!(c.take(&tail[0]).1.len(), 240);
+            assert!(lan.tcp.iter().all(|c| c.response.is_empty()));
+        }
+        assert_eq!(lan.bridge_detach().len(), 2);
     }
 
     #[test]

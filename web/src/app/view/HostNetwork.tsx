@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WifiIcon } from "lucide-react";
 import type { WifiApResult } from "../../gen/commands/wifi_ap";
-import { services } from "../../hostNetwork";
+import { uplink } from "../../hostNetwork";
 import { Button } from "../../ui/button";
-import { startCloud } from "../xiaozhi";
+import { startCloud } from "../uplink";
 import { usePage, useStore, useT } from "./hooks";
 
 type Route = { ip: string; device: string };
@@ -14,13 +14,11 @@ export function HostNetwork({ generation }: { generation: number }) {
   const page = usePage();
   const t = useT();
   const cell = useStore(page.cell);
-  const service = useStore(page.service);
+  const provisioned = useRef(false);
   const cloud = useStore(page.cloud);
   const wifi = cell?.wifi;
   const [phase, setPhase] = useState<"idle" | "busy" | "sent" | "failed" | "unreachable">("idle");
   const [route, setRoute] = useState<Route | null>(null);
-  const xz = service === "xiaozhi";
-  const target = services[service];
   const on = cloud === "on";
   const disconnect = on || (cloud === "lost" && !!wifi?.attached);
   const busy = phase === "busy";
@@ -36,8 +34,7 @@ export function HostNetwork({ generation }: { generation: number }) {
     }
   }, [generation, page, cell?.rail, cloud]);
 
-  if (!generation || !cell?.rail || (!xz && (!wifi || cloud === "unavailable"))) return null;
-  const current = () => generation === page.generation.get() && page.service.get() === service
+  const current = () => generation === page.generation.get()
     && page.loader.store.get().state !== "loading" && page.cell.get()?.rail;
   const client = page.ctx.client;
   const enable = async (active: boolean) => {
@@ -50,7 +47,7 @@ export function HostNetwork({ generation }: { generation: number }) {
       return;
     }
     if (!current()) throw Error("device changed");
-    await client.call("net_http", { op: "bridge", port: 443, host_port: target.hostPort });
+    await client.call("net_http", { op: "bridge", ...uplink });
     if (!current()) throw Error("device changed");
     page.actions.cloudRelay(4173);
     page.cloud.set("on");
@@ -64,12 +61,10 @@ export function HostNetwork({ generation }: { generation: number }) {
     if (!current()) throw Error("device changed");
     const radio = page.cell.get()?.wifi;
     if (radio?.ip && !radio.portal) return;
-    if (xz && !radio?.portal) throw Error("not in setup");
-    const ap = xz
-      ? { ssid: "PassportSim-Lab", bssid: "02:00:00:72:00:01" }
-      : { ssid: "PassportSim-Host", bssid: "02:00:00:01:00:01" };
+    const ap = { ssid: "PassportSim-Lab", bssid: "02:00:00:72:00:01" };
     // A repeated setup needs a fresh AP edge for the virtual phone.
-    if (xz) {
+    if (radio?.portal) {
+      provisioned.current = true;
       const list = await client.call("wifi_ap", {});
       if (current() && (list.json as WifiApResult | null)?.aps?.some(a => a.ssid === ap.ssid && a.bssid === ap.bssid)) {
         await client.call("wifi_ap", { ...ap, remove: true });
@@ -78,9 +73,19 @@ export function HostNetwork({ generation }: { generation: number }) {
     if (!current()) throw Error("device changed");
     await client.call("wifi_ap", { ...ap, rssi: -43, channel: 1, auth: "open" });
   };
+  // Permission can precede firmware setup. Trigger the virtual phone once
+  // when a compatible portal appears, independently of firmware identity.
+  useEffect(() => {
+    if (!wifi?.portal || !on) provisioned.current = false;
+    if (!on || busy || !wifi?.portal || wifi.ip || provisioned.current) return;
+    void setup().catch(() => setPhase("failed"));
+  }, [on, busy, wifi?.portal, wifi?.ip, generation]);
+
+  if (!generation || !cell?.rail || (!wifi?.portal && (!wifi || cloud === "unavailable"))) return null;
+
   const connect = async (online: boolean) => {
     if (busy || !current()) return;
-    if (online && !disconnect && !page.ctx.confirm(t(xz ? "lab.consent" : "lab.siteConsent"))) return;
+    if (online && !disconnect && !page.ctx.confirm(t("lab.consent"))) return;
     setPhase("busy");
 
     try {
@@ -90,7 +95,7 @@ export function HostNetwork({ generation }: { generation: number }) {
         return;
       }
       if (online) {
-        const res = await fetch("/v1/network?service=" + service, {
+        const res = await fetch("/v1/network", {
           method: "POST", cache: "no-store", signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) throw Error("host offline");
@@ -106,32 +111,31 @@ export function HostNetwork({ generation }: { generation: number }) {
       setPhase(online ? "unreachable" : "failed");
     }
   };
-  const waiting = xz && !wifi?.portal && !wifi?.ip;
   return (
-    <div data-host-network={service} className="flex max-w-full flex-col items-center gap-1.5 text-center text-sm">
+    <div data-host-network="ipv4" className="flex max-w-full flex-col items-center gap-1.5 text-center text-sm">
       <div className="flex flex-wrap items-center justify-center gap-2">
         {cloud !== "unavailable" && (
-          <Button data-action="wifi-cloud" disabled={busy || (!disconnect && (waiting || !!wifi?.attached))} size="sm"
+          <Button data-action="wifi-cloud" disabled={busy || (!disconnect && !!wifi?.attached)} size="sm"
             variant={on ? "outline" : "default"} onClick={() => void connect(true)}>
             <WifiIcon className="size-4" aria-hidden="true" />
             {t(busy ? "lab.pending" : disconnect ? "lab.disconnect" : "lab.cloud")}
           </Button>
         )}
-        {xz && !on && !wifi?.ip && (
-          <Button data-action="wifi-lab" disabled={busy || waiting || !!wifi?.attached}
+        {wifi?.portal && !on && !wifi?.ip && (
+          <Button data-action="wifi-lab" disabled={busy || !!wifi?.attached}
             size="sm" variant="outline" onClick={() => void connect(false)}>{t("lab.connect")}</Button>
         )}
       </div>
       <div role="status" className="text-xs text-muted-foreground">
         {on && route ? (
           <>
-            <div data-host-route="">{t("lab.route", { address: route.ip, device: route.device, host: target.host })}</div>
-            <div>{t(xz ? "lab.online" : "lab.site")}</div>
+            <div data-host-route="">{t("lab.route", { address: route.ip, device: route.device })}</div>
+            <div>{!wifi?.ip && t("lab.online")}</div>
           </>
-        ) : <div>{t(xz ? (waiting ? "lab.retry" : "lab.hint") : "lab.site")}</div>}
+        ) : <div>{t(wifi?.portal ? "lab.hint" : "lab.site")}</div>}
         {wifi?.ip && <div data-guest-ip={wifi.ip}>{t("lab.guest", { ip: wifi.ip })}</div>}
         {on && wifi?.ready && <div data-host-traffic="">{t("lab.traffic", { rx: wifi.rx, tx: wifi.tx })}</div>}
-        {!wifi?.ip && phase === "sent" && xz && <div>{t("lab.sent")}</div>}
+        {!wifi?.ip && phase === "sent" && wifi?.portal && <div>{t("lab.sent")}</div>}
       </div>
       {(phase === "unreachable" || cloud === "lost") && <p role="alert">{t("lab.unavailable")}</p>}
       {phase === "failed" && <p role="alert">{t("lab.retry")}</p>}

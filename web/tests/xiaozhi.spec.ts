@@ -97,9 +97,9 @@ test("computer uplink requires consent and shows separate host and guest address
   test.skip(new URL(baseURL!).origin !== "http://127.0.0.1:4173", "Loopback host networking only");
   test.setTimeout(70_000);
   const connect = page.locator("[data-action=wifi-cloud]");
-  await expect(connect).toBeDisabled();
+  await expect(connect).toBeEnabled();
   let probes = 0;
-  await page.route("**/v1/network?service=xiaozhi", async route => {
+  await page.route("**/v1/network", async route => {
     probes++;
     await route.fulfill(probes === 1 ? { status: 503, json: null } : { json: { ip: "192.0.2.25", device: "en0" } });
   });

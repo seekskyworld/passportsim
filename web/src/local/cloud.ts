@@ -1,59 +1,33 @@
-// Used by the loopback preview server only. This is a byte transport, not a TLS
-// endpoint. Certificate validation and device identity stay inside the firmware.
+// The loopback preview carries opaque guest traffic. TLS stays in the firmware.
 import { connect, type Socket } from "node:net";
+import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import type { ServerWebSocket } from "bun";
-import { connect as tlsConnect } from "node:tls";
-import { networkInterfaces } from "node:os";
-import { services, serviceForPort, type Service } from "../hostNetwork";
+import { uplink } from "../hostNetwork";
+import { dnsReply, publicIPv4 } from "./internet";
 
-// Check the actual OS-selected route and certificate, with no HTTP request,
-// simulated identity, credentials or firmware traffic.
-export function checkRoute(service: Service): Promise<{ ip: string; device: string }> {
-  const host = services[service].host;
-  return new Promise((resolve, reject) => {
-    const socket = tlsConnect({ host, servername: host, port: 443, family: 4 }, () => {
-      const ip = socket.localAddress;
-      if (socket.authorized && ip) {
-        const device = Object.entries(networkInterfaces()).find(([, addresses]) =>
-          addresses?.some(a => a.address === ip))?.[0] ?? "";
-        resolve({ ip, device });
-      }
-      socket.destroy();
-    });
-    const deadline = setTimeout(() => socket.destroy(), 6000);
-    socket.once("error", () => socket.destroy());
-    socket.once("close", () => {
-      clearTimeout(deadline);
-      reject(Error("network unavailable"));
-    });
-  });
-}
-
-const MAX_STREAMS = 2;
-const MAX_BYTES = 1024 * 1024;
+const MAX_STREAMS = 16;
+const MAX_PENDING = 1024 * 1024;
+const DATAGRAM = 5;
 
 export function allowedUpgrade(host: string | null, origin: string | null, port: number): boolean {
   return host === "127.0.0.1:" + port && origin === "http://" + host;
 }
 
-function readService(text: string): Service | null {
+export function acceptsHello(text: string): boolean {
   try {
-    const hello = JSON.parse(text);
-    const routes = hello?.routes;
-    return hello?.hello === "passportsim-relay" && Array.isArray(routes) && routes.length === 1
-      && routes[0]?.port === 443 ? serviceForPort(routes[0]?.host_port) : null;
+    const { hello, routes } = JSON.parse(text);
+    return hello === "passportsim-relay" && Array.isArray(routes) && routes.length === 1 &&
+      routes[0]?.port === uplink.port && routes[0]?.host_port === uplink.host_port;
   } catch {
-    return null;
+    return false;
   }
 }
 
-export function acceptsHello(text: string) {
-  return readService(text) !== null;
-}
-
-export function parseConnect(bytes: Buffer): boolean {
-  return bytes.length === 20 && bytes[0] === 1 && bytes.readUInt16LE(1) === 443
-    && bytes.subarray(3).equals(Buffer.from("host.emu.internal"));
+export function parseConnect(bytes: Buffer) {
+  if (bytes.length < 10 || bytes.length > 18 || bytes[0] !== 1) return null;
+  const port = bytes.readUInt16LE(1);
+  const host = bytes.toString("latin1", 3);
+  return port && publicIPv4(host) ? { host, port } : null;
 }
 
 export function packet(kind: number, stream: number, bytes: Buffer) {
@@ -64,10 +38,29 @@ export function packet(kind: number, stream: number, bytes: Buffer) {
   return out;
 }
 
-export interface CloudSession {
-  service: Service | null;
-  streams: Map<number, Socket>;
-  attempts: number;
+interface Flow {
+  socket: UdpSocket;
+  idle: ReturnType<typeof setTimeout>;
+  waiting: Buffer[] | null;
+}
+
+export class CloudSession {
+  ready = false;
+  streams = new Map<number, Socket>();
+  flows = new Map<string, Flow>();
+  resolving = 0;
+  private tokens = 48;
+  private last = performance.now();
+
+  // Limit creation bursts, not the total lifetime of a healthy session.
+  admit() {
+    const now = performance.now();
+    this.tokens = Math.min(48, this.tokens + (now - this.last) / 100);
+    this.last = now;
+    if (this.tokens < 1) return false;
+    this.tokens--;
+    return true;
+  }
 }
 
 type Peer = ServerWebSocket<CloudSession>;
@@ -79,18 +72,14 @@ function send(ws: Peer, kind: number, id: number, body: Buffer) {
   }
 }
 
-function open(ws: Peer, id: number) {
+function open(ws: Peer, id: number, target: {host: string; port: number}) {
   const state = ws.data;
-  if (!state.service) return;
-  const socket = connect({ host: services[state.service].host, port: 443, family: 4 });
+  const socket = connect({ ...target, family: 4 });
   state.streams.set(id, socket);
-  socket.setTimeout(15000, () => socket.destroy());
+  socket.setTimeout(120000, () => socket.destroy());
   socket.on("connect", () => send(ws, 3, id, credit));
-  socket.on("data", (bytes) => {
-    if (socket.bytesRead > MAX_BYTES) {
-      socket.destroy();
-      return;
-    }
+  socket.on("data", bytes => {
+    if (state.streams.get(id) !== socket) return;
     for (let offset = 0; offset < bytes.length; offset += 4096) {
       send(ws, 2, id, bytes.subarray(offset, offset + 4096));
     }
@@ -104,40 +93,96 @@ function open(ws: Peer, id: number) {
   });
 }
 
+// Each UDP mapping uses one connected socket so only its peer can reply.
+// The guest tuple is echoed intact, never used as a destination on the Mac.
+function datagram(ws: Peer, body: Buffer) {
+  if (body.length < 18 || body.length > 1490) return;
+  const state = ws.data;
+  const header = Buffer.from(body.subarray(0,18));
+  const key = header.toString("hex");
+  const payload = Buffer.from(body.subarray(18));
+  const port = header.readUInt16BE(16);
+  const host = header.subarray(10,14).join(".");
+  const reply = (bytes: Buffer) => {
+    if (state.ready && bytes.length <= 1472) send(ws, DATAGRAM, 0, Buffer.concat([header, bytes]));
+  };
+  if (port === 53) {
+    if (state.resolving >= MAX_STREAMS || !state.admit()) return;
+    state.resolving++;
+    void dnsReply(payload).then(answer => { if (answer) reply(answer); })
+      .finally(() => { state.resolving--; });
+    return;
+  }
+  const existing = state.flows.get(key);
+  if (existing) {
+    existing.idle.refresh();
+    if (!existing.waiting) existing.socket.send(payload);
+    else if (existing.waiting.length < 16) existing.waiting.push(payload);
+    return;
+  }
+  if (!port || !publicIPv4(host) || state.flows.size >= MAX_STREAMS || !state.admit()) return;
+  const socket = createSocket("udp4");
+  const expire = () => {
+    if (state.flows.get(key) !== flow) return;
+    clearTimeout(flow.idle);
+    state.flows.delete(key);
+    socket.close();
+  };
+  const flow: Flow = { socket, idle: setTimeout(expire, 60000), waiting: [payload] };
+  state.flows.set(key, flow);
+  socket.on("error", expire);
+  socket.on("message", bytes => {
+    if (state.flows.get(key) !== flow) return;
+    flow.idle.refresh();
+    reply(bytes);
+  });
+  socket.connect(port, host, () => {
+    if (state.flows.get(key) !== flow) return;
+    for (const data of flow.waiting ?? []) socket.send(data);
+    flow.waiting = null;
+  });
+}
+
 export const cloudSocket = {
   maxPayloadLength: 8192,
-  backpressureLimit: MAX_BYTES,
+  backpressureLimit: MAX_PENDING,
   closeOnBackpressureLimit: true,
-  idleTimeout: 90,
+  idleTimeout: 0,
   message(ws: Peer, data: string | Buffer) {
     const state = ws.data;
-    if (!state.service) {
-      state.service = typeof data === "string" ? readService(data) : null;
-      if (!state.service) return ws.close(1008, "route refused");
-      const route = { port: 443, host_port: services[state.service].hostPort };
-      ws.sendText(JSON.stringify({ ready: true, routes: [route], buffer: 64 }));
+    if (!state.ready) {
+      if (typeof data !== "string" || !acceptsHello(data)) return ws.close(1008, "route refused");
+      state.ready = true;
+      ws.sendText(JSON.stringify({ ready: true, routes: [uplink], buffer: 64 }));
       send(ws, 3, 0, credit);
       return;
     }
     if (typeof data === "string" || data.length < 5) return ws.close(1008, "invalid packet");
     const id = data.readUInt32LE(1);
     const body = data.subarray(5);
+    if (id === 0 && data[0] === DATAGRAM) return datagram(ws, body);
     const socket = state.streams.get(id);
     if (id === 0) return ws.close(1008, "invalid stream");
     switch (data[0]) {
-      case 1:
-        if (socket || !parseConnect(body) || state.streams.size >= MAX_STREAMS || ++state.attempts > 64) {
-          return ws.close(1008, "connection refused");
+      case 1: {
+        const target = parseConnect(body);
+        if (socket) return ws.close(1008, "duplicate stream");
+        if (!target || state.streams.size >= MAX_STREAMS || !state.admit()) {
+          send(ws, 4, id, Buffer.from([0x48]));
+          return;
         }
-        open(ws, id);
+        open(ws, id, target);
         break;
+      }
       case 2:
         if (!socket || socket.destroyed) return;
-        if (socket.bytesWritten + body.length > MAX_BYTES || socket.writableLength > 65536) {
+        if (socket.writableLength > MAX_PENDING) {
           socket.destroy();
           return;
         }
-        socket.write(body, () => send(ws, 3, id, credit));
+        socket.write(body, () => {
+          if (state.streams.get(id) === socket) send(ws, 3, id, credit);
+        });
         break;
       case 4:
         state.streams.delete(id);
@@ -148,7 +193,14 @@ export const cloudSocket = {
     }
   },
   close(ws: Peer) {
-    for (const socket of ws.data.streams.values()) socket.destroy();
-    ws.data.streams.clear();
+    const state = ws.data;
+    state.ready = false;
+    for (const socket of state.streams.values()) socket.destroy();
+    state.streams.clear();
+    for (const flow of state.flows.values()) {
+      clearTimeout(flow.idle);
+      flow.socket.close();
+    }
+    state.flows.clear();
   },
 };

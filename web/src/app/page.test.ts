@@ -442,11 +442,11 @@ describe("the Wi-Fi card", () => {
   test("the live-bridge warning is a note, not the error slot a later call would clear", async () => {
     const app = mountPage();
     const card = query(app.mount, '[data-card="wifi"]');
-    expect(card.textContent).toContain("live, not replayable");
+    expect(card.textContent).toContain("Live traffic cannot be replayed");
     // A successful action clears the error slot; the warning has to survive it.
     buttonNamed(card, "Save pcap").click();
     await settle();
-    expect(card.textContent).toContain("live, not replayable");
+    expect(card.textContent).toContain("Live traffic cannot be replayed");
   });
 });
 

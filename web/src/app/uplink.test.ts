@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { startCloud } from "./xiaozhi";
+import { startCloud } from "./uplink";
 
 test("no Wi-Fi request before the cloud relay is ready, detach after an error", async () => {
   const events:string[] = [];
