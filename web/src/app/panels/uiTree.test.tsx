@@ -312,6 +312,7 @@ describe("the pane", () => {
     const root = window.document.createElement("div") as unknown as HTMLElement;
     const model = {
       uiTree: controller,
+      loader: { store: new Store({ elf: true }) },
       prefs: new Store<Prefs>({ mode: "advanced", locale: "en", theme: "light", zoom: "140", follow: true }),
     } as unknown as PageModel;
     flushSync(() => {

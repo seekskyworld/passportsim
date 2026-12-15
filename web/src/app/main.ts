@@ -251,6 +251,7 @@ export function start(bundledImage = DEMO_IMAGE): Page {
         page.stopped(message.stop, message.json);
         break;
       case "stats":
+        page.model.mic.report(message.audio?.capture?.peak, message.audio?.micInput ?? null, performance.now());
         page.audioOutput(
           message.audio
             ? {

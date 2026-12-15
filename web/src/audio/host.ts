@@ -250,6 +250,9 @@ export class AudioHost {
     }
     let stream: StreamLike;
     try {
+      // macOS can suspend a context again after the first page gesture.
+      // Resume from the explicit microphone click, before requesting a track.
+      await this.resume();
       stream = await this.deps.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
     } catch (error) {
       return { ok: false, ...refusalOf(error) };

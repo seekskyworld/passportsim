@@ -1,7 +1,9 @@
+import type { MicRefusal } from "../audio/host";
+import type { MicInput } from "../worker/session";
 import { Store } from "./store";
 
 export interface MicHost {
-  startMicrophone(): Promise<{ok: boolean}>;
+  startMicrophone(): Promise<{ok: boolean; reason?: MicRefusal}>;
   stopMicrophone(): void;
 }
 
@@ -10,6 +12,10 @@ export interface MicHost {
 export class LiveMic {
   readonly available = new Store(false);
   readonly state = new Store<"off" | "asking" | "on" | "failed">("off");
+  readonly refusal = new Store<MicRefusal | null>(null);
+  readonly signal = new Store<{peak: number; input: MicInput | null; receiving: boolean} | null>(null);
+  private lastReport = -Infinity;
+  private accepted: number | null = null;
   private pending = false;
   private active: MicHost | null = null;
   constructor(private readonly host: () => MicHost | null, private readonly notify: (on: boolean) => void) {}
@@ -19,8 +25,19 @@ export class LiveMic {
     if (!enabled) this.stop();
   }
 
+  // Only aggregate signal levels reach the UI. A browser track can be live
+  // while the codec is closed or while the firmware is not in a conversation.
+  report(peak: number | undefined, input: MicInput | null, now: number) {
+    if (!this.active || peak === undefined || now - this.lastReport < 100) return;
+    this.lastReport = now;
+    const receiving = !!input?.enabled && this.accepted !== null && input.accepted > this.accepted;
+    this.accepted = input?.accepted ?? null;
+    this.signal.set({peak: Math.min(1, Math.max(0, peak)), input, receiving});
+  }
+
   async start() {
     if (!this.available.get() || this.pending || this.active) return;
+    this.refusal.set(null);
     const host = this.host();
     if (!host) {
       this.state.set("failed");
@@ -35,6 +52,7 @@ export class LiveMic {
         return;
       }
       if (!result.ok) {
+        this.refusal.set(result.reason ?? "failed");
         this.state.set("failed");
         return;
       }
@@ -53,6 +71,9 @@ export class LiveMic {
   stop() {
     const active = this.active;
     this.active = null;
+    this.lastReport = -Infinity;
+    this.accepted = null;
+    this.signal.set(null);
     this.state.set("off");
     if (active) {
       active.stopMicrophone();

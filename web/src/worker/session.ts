@@ -84,6 +84,13 @@ export interface SessionParts {
   readonly nowMs: () => number;
 }
 
+export interface MicInput {
+  readonly enabled: boolean;
+  readonly rate: number;
+  readonly slots: number;
+  readonly accepted: number;
+}
+
 export class EmulatorSession {
   readonly views: IoViews;
   readonly input = new InputStamper();
@@ -236,13 +243,19 @@ export class EmulatorSession {
     this.parts.core.call(JSON.stringify({ cmd: "mic_set", args: { kind: "silence" } }));
   }
 
-  /**
-   * Takes the guest rate the capture worklet should resample to; returns it when it moved, else `null`.
-   * The RX rate is not published through the ABI, and the codec opens one rate for both directions
-   * (`bsp_audio_set_format`), so the newest `audio_out` record's TX rate stands in for it (unverified
-   * for a firmware that runs them at different rates). Until the first record nothing is captured, so
-   * no chunk is journaled at a guessed rate; at a change the open chunk is closed first.
-   */
+  /** Read the codec gate and actual I2S RX format without changing the journal. */
+  micInput(): MicInput | null {
+    try {
+      const rx = JSON.parse(this.parts.core.call('{"cmd":"@live"}')).mic_input;
+      if (typeof rx?.enabled !== "boolean" || !Number.isSafeInteger(rx.rate) ||
+          !Number.isInteger(rx.slots) || !Number.isSafeInteger(rx.accepted)) return null;
+      return rx;
+    } catch {
+      return null; // older cores expose only the stream sequence numbers
+    }
+  }
+
+  /** Close a partial chunk before the capture worklet changes sample rate. */
   noteCaptureRate(rate: number | null): number | null {
     if (rate === null || rate === this.captureRate) {
       return null;

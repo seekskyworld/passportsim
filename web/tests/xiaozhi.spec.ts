@@ -143,3 +143,53 @@ test("computer uplink requires consent and shows separate host and guest address
   expect(network.ok && network.json).toMatchObject({ lan: { bridge: { attached: false } } });
   expect(probes).toBe(2);
 });
+
+test("a merged image explains the missing UI tree and receives synthetic microphone input", async ({ page }) => {
+  await page.locator("#tab-ui-tree").click();
+  const note = page.locator("[data-ui-no-elf]");
+  await expect(note).toContainText("ELF");
+  await expect(note).not.toContainText("E_STATE");
+  await page.evaluate(() => {
+    let denied = true;
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async () => {
+        if (denied) {
+          denied = false;
+          throw new DOMException("Denied", "NotAllowedError");
+        }
+        const context = new AudioContext();
+        const amp = context.createGain();
+        const osc = context.createOscillator();
+        const dest = context.createMediaStreamDestination();
+        amp.gain.value = 0;
+        osc.connect(amp).connect(dest);
+        osc.start();
+        await context.resume();
+        Reflect.set(window, "testAmp", amp);
+        return dest.stream;
+      },
+    });
+  });
+  const gain = (value: number) => page.evaluate(v => {
+    (Reflect.get(window, "testAmp") as GainNode).gain.value = v;
+  }, value);
+  page.once("dialog", dialog => dialog.accept());
+  const board = page.locator("[data-board]");
+  const toggle = board.locator("[data-action=mic-toggle]");
+  const status = board.locator("[data-mic-status]");
+  await toggle.click();
+  await expect(board.getByRole("alert")).toContainText("系统隐私设置");
+  await expect(status).toHaveCount(0);
+  page.once("dialog", dialog => dialog.accept());
+  await toggle.click();
+  await expect(board.getByRole("alert")).toHaveCount(0);
+  await expect(status).toContainText("未检测到声音");
+  await gain(0.23);
+  await expect(status).toContainText("模拟设备正在接收音频", { timeout: 12000 });
+  await expect.poll(() => board.locator("[data-mic-level]").evaluate(el => (el as HTMLMeterElement).value)).toBeGreaterThan(-25);
+  await gain(0);
+  await expect(status).toContainText("未检测到声音");
+  await toggle.click();
+  await expect(status).toHaveCount(0);
+});

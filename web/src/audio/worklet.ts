@@ -94,6 +94,8 @@ export interface PlaybackCounters {
 }
 
 export interface CaptureCounters {
+  /** Raw browser peak in this reporting window, even while I2S is off. */
+  readonly peak?: number;
   readonly written: number;
   /** Guest-rate samples the ring refused because the worker had not drained it. */
   readonly dropped: number;
@@ -403,9 +405,7 @@ export class CaptureEngine {
   private counts = { written: 0, dropped: 0, unratedBlocks: 0 };
 
   /**
-   * @param guestRate the guest's capture rate, or `null` while unknown. The ABI publishes no RX rate,
-   *   so the worker sends the first `audio_out` record's TX rate; until then nothing is written, rather
-   *   than journaling chunks at a guessed rate.
+   * @param guestRate the guest's capture rate, or `null` before the first format report.
    */
   constructor(
     private readonly ring: PcmSink,
@@ -574,6 +574,7 @@ export function registerProcessors(): void {
   }
 
   class CaptureProcessor extends Base {
+    private peak = 0;
     private engine: CaptureEngine | null = null;
     private link: WorkletLink<PcmSink> | null = null;
     private sinceReport = 0;
@@ -599,12 +600,14 @@ export function registerProcessors(): void {
     process(inputs: Float32Array[][]): boolean {
       const block = inputs[0]?.[0];
       if (block && this.engine) {
+        for (let i = 0; i < block.length; i++) this.peak = Math.max(this.peak, Math.abs(block[i] ?? 0));
         this.engine.capture(block);
       }
       this.sinceReport += 1;
       if (this.engine && this.link && this.sinceReport >= REPORT_EVERY_QUANTA) {
         this.sinceReport = 0;
-        this.link.report({ capture: this.engine.counters() });
+        this.link.report({ capture: { ...this.engine.counters(), peak: this.peak } });
+        this.peak = 0;
       }
       return true;
     }

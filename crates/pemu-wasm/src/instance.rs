@@ -1101,7 +1101,9 @@ impl Instance {
             }
             "@live" => {
                 let m = self.machine();
+                let (rate, slots, enabled, accepted) = m.microphone_input();
                 Ok(json!({
+                    "mic_input": { "rate": rate, "slots": slots, "enabled": enabled, "accepted": accepted },
                     "mic_next_seq": m.next_live_chunk(LiveStream::Mic).to_string(),
                     "net_next_seq": m.next_live_chunk(LiveStream::Net).to_string(),
                     "hci_next_seq": m.next_live_chunk(LiveStream::Hci).to_string(),

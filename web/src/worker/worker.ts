@@ -15,6 +15,7 @@ import {
 } from "../audio/transport";
 import type { CaptureSource } from "../audio/capture";
 import type { AudioTraceEntry } from "../audio/trace";
+import type { MicInput } from "./session";
 import type { CaptureCounters, PlaybackCounters } from "../audio/worklet";
 import { openDisplay, type Display } from "../gl/display";
 import type { DisplayState } from "../gl/sink";
@@ -212,6 +213,7 @@ export interface AudioStatsMessage {
   readonly playback: PlaybackCounters | null;
   readonly capture: CaptureCounters | null;
   readonly micChunks: number;
+  readonly micInput: MicInput | null;
 }
 
 /**
@@ -306,6 +308,8 @@ export function startWorker(
   let playbackCounters: PlaybackCounters | null = null;
   let audioTrace = false;
   let captureCounters: CaptureCounters | null = null;
+  let micInput: MicInput | null = null;
+  let nextMicPoll = 0;
   let loop: LoopRecorder | null = null;
   /** The stall the pump reported in the open iteration, posted with its window at its end. */
   let pendingStall: { fromMs: number; stallMs: number } | null = null;
@@ -330,7 +334,15 @@ export function startWorker(
    * change into the transport ahead of its samples.
    */
   const publishFormats = () => {
-    const rate = session?.noteCaptureRate(audioPump?.currentRate ?? null) ?? null;
+    if (!session?.microphone) return;
+    const now = performance.now();
+    if (now < nextMicPoll) return;
+    nextMicPoll = now + 40;
+    micInput = session.micInput();
+    // Only older cores require the playback clock fallback.
+    if (micInput && (!micInput.enabled || !micInput.rate || ![1, 2].includes(micInput.slots))) return;
+    if (micInput) session.microphone.setChannels(micInput.slots);
+    const rate = session.noteCaptureRate(micInput?.rate ?? audioPump?.currentRate ?? null);
     if (rate !== null) {
       captureControl?.postMessage({ guestRate: rate });
     }
@@ -404,6 +416,7 @@ export function startWorker(
       playback: playbackCounters,
       capture: captureCounters,
       micChunks: session?.microphone?.stats().chunks ?? 0,
+      micInput: session?.microphone ? micInput : null,
     };
   };
 
@@ -778,7 +791,11 @@ export function startWorker(
               post({ type: "error", message: "micStart needs a booted machine with a capture port" });
               break;
             }
+            captureCounters = null;
+            nextMicPoll = 0;
+            micInput = null;
             session.startMicrophone(captureSource);
+            publishFormats();
             pumpLoop();
             break;
           case "micEnd":

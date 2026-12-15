@@ -488,6 +488,7 @@ export function createPage(deps: PageDeps): Page {
    */
   const bootMachine = async (name: string, assets: LoadedImage["assets"] | null): Promise<void> => {
     if (cloud.get() === "on" && !await stopUplink()) throw Error("Could not detach the live Wi-Fi bridge");
+    uiTree.setVisible(false);
     setRunning(false);
     await client.tryCall("clock", { op: "pause" });
     machine += 1;
@@ -645,7 +646,14 @@ export function createPage(deps: PageDeps): Page {
     }
   });
 
-  const treeShown = () => prefs.get().mode === "advanced" && tabs.active === "ui-tree";
+  const treeShown = () => {
+    const image = loader.store.get();
+    return prefs.get().mode === "advanced" && tabs.active === "ui-tree" &&
+      image.elf && image.state !== "loading";
+  };
+  // The new image's ELF flag is published just after Worker.ready. Do not
+  // issue an eager read against the incoming machine with the previous flag.
+  loader.store.subscribe(() => uiTree.setVisible(treeShown()));
 
   const selectTab = (id: string) => {
     if (!tabs.select(id)) {

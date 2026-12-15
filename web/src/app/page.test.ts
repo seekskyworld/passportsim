@@ -591,6 +591,21 @@ describe("the UI tree tab", () => {
   };
   const frame = (app: Harness) => app.page.events([{ kind: EventKind.Frame, vtPs: 0n, arg: 1n }]);
 
+  test("a missing ELF suppresses reads until a matching image is ready", async () => {
+    const app = mountPage(reply);
+    const image = app.page.loader.store;
+    image.update(current => ({ ...current, elf: false }));
+    fire(query(app.mount, "#tab-ui-tree"), "click");
+    frame(app);
+    await settle();
+    expect(app.calls("ui")).toEqual([]);
+    expect(query(app.mount, "[data-ui-no-elf]").textContent).toContain("ELF");
+    image.update(current => ({ ...current, elf: true }));
+    await settle();
+    expect(app.calls("ui")).toHaveLength(1);
+    expect(app.mount.querySelector("[data-ui-no-elf]")).toBeNull();
+  });
+
   test("it reads nothing while hidden, reads on opening, and follows frames with ui --diff", async () => {
     const timers: Array<() => void> = [];
     const app = mountPage(reply, undefined, timers);

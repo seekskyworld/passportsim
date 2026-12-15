@@ -288,6 +288,7 @@ export interface FollowerDeps {
  * `include_style`, since the official menu shows its selection only through card colours.
  */
 export class UiTreeFollower {
+  private epoch = 0;
   private shown = false;
   private inFlight = false;
   private again = false;
@@ -321,6 +322,7 @@ export class UiTreeFollower {
   }
 
   reset(): void {
+    this.epoch++;
     this.current = EMPTY;
     this.deps.onState(this.current);
     this.deps.onError(null);
@@ -353,10 +355,13 @@ export class UiTreeFollower {
     this.inFlight = true;
     this.again = false;
     this.lastRead = this.deps.now();
+    const epoch = this.epoch;
     const asked = this.current.rev;
     try {
       const outcome = await this.deps.read({ ...readArgs(asked), include_style: true });
-      if (outcome.ok) {
+      if (epoch !== this.epoch) {
+        this.again = this.shown;
+      } else if (outcome.ok) {
         this.current = accept(this.current, outcome.json, asked);
         this.deps.onState(this.current);
         this.deps.onError(null);

@@ -30,6 +30,20 @@ describe("draining the capture ring", () => {
     return Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2));
   }
 
+  test("finishes the old mono chunk before switching to two RX slots", () => {
+    const ring = SharedRingTransport.create(1024);
+    const stamper = new InputStamper();
+    const capture = new MicCapture(ring, stamper);
+    ring.push(Int16Array.of(22, 33));
+    capture.drain();
+    capture.setChannels(2);
+    ring.push(Int16Array.of(44, 55));
+    capture.flush();
+    const chunks = stamper.drain(0n) ?? [];
+    expect(samplesOf(chunks[0]?.payload)).toEqual([22, 33]);
+    expect(samplesOf(chunks[1]?.payload)).toEqual([44, 44, 55, 55]);
+  });
+
   test("journals whole 240-frame chunks, the chunk `mic_set` journals, numbered from 0", () => {
     const ring = SharedRingTransport.create(1024);
     const stamper = new InputStamper();
