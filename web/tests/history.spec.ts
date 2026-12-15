@@ -5,15 +5,17 @@
 // Keys build outside the tree (`PEMU_E2E_OWNER_BIN`, else `~/Downloads`); tests needing it skip.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { readOfficialFiles } from "./demoBundle";
 import { browserGaps, openPage, virtualUs, waitForLoaded, waitForStatus } from "./harness";
 import { findCore } from "./preconditions";
 
 const OWNER_FIRMWARE = process.env.PEMU_E2E_OWNER_BIN ?? join(homedir(), "Downloads", "passport-keys-firmware-1.0.0.bin");
+// The repository's Key Check example can exercise history without a private build.
+const keyCheck = resolve(OWNER_FIRMWARE) === resolve("dist/key-check.bin");
 const NAME = basename(OWNER_FIRMWARE).replace(/\.[^.]*$/, "");
 
 for (const { applies, gap } of browserGaps()) {
@@ -58,10 +60,11 @@ test("a booted firmware is kept in this browser with its build and picture, and 
   const entry = dialog.locator("[data-history-entry]");
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText(NAME);
-  await expect(entry).toContainText("1.0 MiB");
+  const size = keyCheck ? (statSync(OWNER_FIRMWARE).size / 1024).toFixed(1) + " KiB" : "1.0 MiB";
+  await expect(entry).toContainText(size);
   // The build fields come from `status`, the picture once the boot has run three virtual seconds.
   await expect(entry).toContainText(/build [0-9a-f]{9}/, { timeout: 30_000 });
-  await expect(entry).toContainText("FoloToy-AI-Passport 1.0.0");
+  await expect(entry).toContainText(keyCheck ? /FoloToy-AI-Passport 1(?![.0-9])/ : "FoloToy-AI-Passport 1.0.0");
   await expect(entry.locator("[data-history-thumbnail]")).toBeVisible({ timeout: 60_000 });
   const build = (await entry.textContent())?.match(/build ([0-9a-f]{9})/)?.[1];
   expect(await page.locator('[data-field="build"]').textContent(), "the build id is the one the header shows").toBe(build);

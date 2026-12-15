@@ -50,7 +50,58 @@ test("Standard board runs stock firmware and survives a firmware swap", async ({
   await page.reload();
   await expect(panel).toHaveAttribute("data-loader-image", /^key-check/, { timeout: 20000 });
   await expect(log).toContainText("key=READY", { timeout: 15000 });
+  await page.locator('[data-loader-input="files"]').setInputFiles({
+    name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not firmware"),
+  });
+  await expect(panel).toHaveAttribute("data-loader-state", "refused");
+  await expect(panel).toHaveAttribute("data-loader-image", /^key-check/);
+  for (const [key, line] of [
+    ["up", "UP count=1"], ["up", "UP count=2"], ["down", "DOWN count=1"], ["ok", "RESET count=0"],
+  ] as const) {
+    await holdControl(page, key, 140);
+    await expect(log).toContainText("key=" + line);
+    await page.waitForTimeout(150); // let the firmware debounce the release between two UP presses
+  }
   await page.locator('[data-action="back-to-demo"]').click();
   await expect(panel).toHaveAttribute("data-loader-image", STANDARD_IMAGE);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("passportsim.board.installed"))).toBeFalsy();
+});
+
+test("Standard board releases the microphone on pause and power loss", async ({ page }) => {
+  test.skip(!existsSync("dist/" + STANDARD_IMAGE + ".pebundle"), "Prepare the default firmware package first");
+  test.setTimeout(90_000);
+  // Generate silence in the browser. Never request a physical microphone.
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = [];
+    Object.defineProperty(window, "testTracks", { value: tracks });
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => {
+      const context = new AudioContext();
+      const { stream } = context.createMediaStreamDestination();
+      tracks.push(...stream.getAudioTracks());
+      return stream;
+    } });
+  });
+  const tracks = () => page.evaluate(() =>
+    (window as Window & { testTracks?: MediaStreamTrack[] }).testTracks?.map((track) => track.readyState));
+  page.on("dialog", dialog => dialog.accept());
+  await page.goto("/?mode=advanced&lang=zh-CN");
+  await expect(page.locator(".console")).toContainText("page 14->0", { timeout: 30000 });
+  const mic = page.locator("[data-board] [data-action=mic-toggle]");
+  await mic.click();
+  await expect.poll(tracks).toEqual(["live"]);
+  await page.locator("[data-action=pause]").click();
+  await expect.poll(tracks).toEqual(["ended"]);
+  await expect(mic).toBeDisabled();
+  await page.locator("[data-action=run]").click();
+  await expect(mic).toBeEnabled();
+  await mic.click();
+  await expect.poll(tracks).toEqual(["ended", "live"]);
+  await holdControl(page, "power", 2100);
+  await expect(page.locator("[data-live-cell]")).toHaveAttribute("data-rail", "false");
+  await expect.poll(tracks).toEqual(["ended", "ended"]);
+  await expect(mic).toBeDisabled();
+  await holdControl(page, "power", 600);
+  await expect(mic).toBeEnabled();
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
+  expect(await tracks()).toEqual(["ended", "ended"]);
 });

@@ -308,6 +308,16 @@ export function createPage(deps: PageDeps): Page {
   let nowPs = 0n;
   let lease: LeaseOwner = "ui";
   let running = false;
+  const syncMic = () => {
+    const board = cell.get();
+    // In the device profile the PHY follows the awake MCU, even on battery.
+    mic.setAvailable(running && !!board?.rail && board.phyOn);
+  };
+  cell.subscribe(syncMic);
+  const setRunning = (value: boolean) => {
+    running = value;
+    syncMic();
+  };
   const bundledImage = deps.bundledImage ?? DEMO_IMAGE;
   const config = boardConfig(storage);
   let image = bundledImage;
@@ -405,7 +415,7 @@ export function createPage(deps: PageDeps): Page {
       // A load replaced the machine while this was in flight; its own `ready` paces it.
       return;
     }
-    running = worker.kind !== "Paused";
+    setRunning(worker.kind !== "Paused");
     started();
     if (running) {
       stop.set(null);
@@ -463,9 +473,8 @@ export function createPage(deps: PageDeps): Page {
    * post, so every later call reaches the new machine; a refused boot rejects.
    */
   const bootMachine = async (name: string, assets: LoadedImage["assets"] | null): Promise<void> => {
-    mic.stop();
+    setRunning(false);
     await client.tryCall("clock", { op: "pause" });
-    running = false;
     machine += 1;
     holds.clear();
     const verified = name === XIAOZHI && assets?.length === 1 && assets[0] &&
@@ -671,7 +680,7 @@ export function createPage(deps: PageDeps): Page {
     consoleVersion.bump();
   });
   const showStop = (parsed: MachineStop) => {
-    running = false;
+    setRunning(false);
     started();
     stop.set(parsed);
     if (parsed.vtPs !== null) {
@@ -921,6 +930,7 @@ export function createPage(deps: PageDeps): Page {
       if (booting !== null && token !== undefined && booting.token !== token) {
         return;
       }
+      setRunning(false);
       if (boot.get().starting) {
         boot.update((current) => ({ ...current, failure: message }));
       }
@@ -985,11 +995,9 @@ export function createPage(deps: PageDeps): Page {
       repaintStats();
     },
     stopped(code, json) {
-      mic.stop();
       showStop(parseStop(code, json));
     },
     fatal(message, code) {
-      mic.stop();
       showStop(coreErrorStop(message, code));
     },
     audioOutput(report) {

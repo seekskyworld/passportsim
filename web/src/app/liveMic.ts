@@ -8,13 +8,19 @@ export interface MicHost {
 /** A permission dialog can outlive the firmware that requested it. Never
  * transfer a late stream to the next machine or start a second request. */
 export class LiveMic {
+  readonly available = new Store(false);
   readonly state = new Store<"off" | "asking" | "on" | "failed">("off");
   private pending = false;
   private active: MicHost | null = null;
   constructor(private readonly host: () => MicHost | null, private readonly notify: (on: boolean) => void) {}
 
+  setAvailable(enabled: boolean) {
+    this.available.set(enabled);
+    if (!enabled) this.stop();
+  }
+
   async start() {
-    if (this.pending || this.active) return;
+    if (!this.available.get() || this.pending || this.active) return;
     const host = this.host();
     if (!host) {
       this.state.set("failed");

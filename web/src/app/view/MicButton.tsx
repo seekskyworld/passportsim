@@ -6,12 +6,13 @@ export function MicButton({ activeOnly = false }: { activeOnly?: boolean }) {
   const t = useT();
   const mic = page.mic;
   const state = useStore(mic.state);
+  const available = useStore(mic.available);
   const active = state === "on" || state === "asking";
   if (activeOnly && !active) return null;
   return (
     <>
       <Button data-action={activeOnly ? "mic-stop" : "mic-toggle"} size="sm" variant="outline"
-        aria-pressed={active} onClick={() => {
+        disabled={!available && !active} aria-pressed={active} onClick={() => {
           if (active) mic.stop();
           else if (page.ctx.confirm(t("mic.consent"))) void mic.start();
         }}>

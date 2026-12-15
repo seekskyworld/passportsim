@@ -125,17 +125,23 @@ function SimpleStatus() {
         : "starting"
       : stopped
         ? "stopped"
-        : header.running
-          ? "running"
-          : "paused";
-  const word = off && state === "running" ? t("battery.off") : state === "starting" && downloading(boot.download) ? downloadText(t, boot.download) : t(`status.${state}`);
+        : off
+          ? "off"
+          : header.running
+            ? "running"
+            : "paused";
+  const word = state === "off"
+    ? t("battery.off")
+    : state === "starting" && downloading(boot.download)
+      ? downloadText(t, boot.download)
+      : t(`status.${state}`);
   return (
     <div
       aria-busy={state === "starting" ? "true" : undefined}
       className="sim-status flex max-w-full flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm"
       role="status"
     >
-      <span className="inline-flex items-center gap-2" data-running={header.running ? "true" : "false"} data-state={state}>
+      <span className="inline-flex items-center gap-2" data-running={state === "running"} data-state={state}>
         {state === "starting" ? (
           <Spinner aria-hidden="true" aria-label={undefined} className="size-3.5 text-muted-foreground" role={undefined} />
         ) : (
@@ -144,7 +150,7 @@ function SimpleStatus() {
             className={cn(
               "size-2 rounded-full",
               state === "running" && "bg-foreground",
-              (state === "paused" || state === "empty") && "border border-muted-foreground",
+              (state === "paused" || state === "empty" || state === "off") && "border border-muted-foreground",
               (state === "stopped" || state === "failed") && "bg-destructive",
             )}
           />

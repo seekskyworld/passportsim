@@ -322,3 +322,19 @@ describe("a load in simple mode", () => {
     expect(alert?.textContent).not.toContain("keeps running");
   });
 });
+
+test("an unpowered board is off even while the emulator clock keeps running", async () => {
+  const { page, mount } = mountPage();
+  page.ready();
+  await settle();
+  const state = () => mount.querySelector(".sim-status [data-state]");
+  expect(state()?.getAttribute("data-state")).toBe("running");
+  page.model.cell.set({
+    socMilli: 50000, tempC: 24, capacityMah: 500, mv: 3800, currentMa: 0,
+    rail: false, usb: false, clientOpen: false, phyOn: false,
+  });
+  await settle();
+  expect(state()?.getAttribute("data-state")).toBe("off");
+  expect(state()?.getAttribute("data-running")).toBe("false");
+  expect(state()?.textContent).toContain("Off");
+});
