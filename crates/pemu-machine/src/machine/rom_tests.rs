@@ -1895,32 +1895,35 @@ fn reflashing_keeps_the_board_and_rebases_the_cell_clock() {
             ..Default::default()
         })
     };
-    let mut original = new(42);
-    original
-        .input(
-            At::Now,
-            InputEvent::Battery(BatterySet {
-                soc: Some(55),
-                temp_c_deci: Some(314),
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-    original
-        .input(At::Now, InputEvent::UsbCable { plugged: false })
-        .unwrap();
-    original.run(until(VTime::from_ms(1100)));
-    let saved = original.detach_board();
-    let mut other = new(43);
-    assert!(!other.attach_board(saved.clone()));
-    assert_eq!(other.board.battery.soc_percent(), 100);
-    let mut next = new(42);
-    assert!(next.attach_board(saved));
-    assert!(!next.board.usb.cable());
-    assert_eq!(next.board.battery.temp_deci_c(), 314);
-    let charge = next.board.battery.soc_milli();
-    assert!((54_900..55_000).contains(&charge));
-    next.run(until(VTime::from_ms(600)));
-    assert!(next.board.battery.soc_milli() < charge);
-    assert!(!next.attach_board(original.detach_board()));
+    for (seed, percent) in [(42, 55u8), (1, 10), (0xffff_ffff, 99)] {
+        let mut original = new(seed);
+        original
+            .input(
+                At::Now,
+                InputEvent::Battery(BatterySet {
+                    soc: Some(percent),
+                    temp_c_deci: Some(314),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        original
+            .input(At::Now, InputEvent::UsbCable { plugged: false })
+            .unwrap();
+        original.run(until(VTime::from_ms(1100)));
+        let saved = original.detach_board();
+        let mut other = new(seed ^ 1);
+        assert!(!other.attach_board(saved.clone()));
+        assert_eq!(other.board.battery.soc_percent(), 100);
+        let mut next = new(seed);
+        assert!(next.attach_board(saved));
+        assert!(!next.board.usb.cable());
+        assert_eq!(next.board.battery.temp_deci_c(), 314);
+        let charge = next.board.battery.soc_milli();
+        let start = u32::from(percent) * 1000;
+        assert!((start - 100..start).contains(&charge));
+        next.run(until(VTime::from_ms(600)));
+        assert!(next.board.battery.soc_milli() < charge);
+        assert!(!next.attach_board(original.detach_board()));
+    }
 }

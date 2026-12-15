@@ -200,49 +200,39 @@ fn finish(block: &str, size: u32, reg: &mut Register) -> Result<(), String> {
 /// Renders `regs_<block>.rs` (before rustfmt).
 pub fn render_block(b: &Block) -> String {
     let mut out = String::new();
-    let mut domains: Vec<String> = b.regs.iter().map(|r| domain_const(r.domain)).collect();
-    domains.sort_unstable();
-    domains.dedup();
     let _ = writeln!(out, "{}", super::GENERATED_HEADER);
     let _ = write!(
         out,
         "//!\n\
-         //! Register table of the `{name}` block: {regs} registers, {fields} fields.\n\
+         //! Register table of the {name} block: {regs} registers, {fields} fields.\n\
          {sources}\
-         //! `domain`, `stable_read`, `class` and `overrides` come from `specs/blocks/{name}.toml`.\n\n\
-         use pemu_core::fidelity::Fidelity;\n\
-         use pemu_core::regstore::{{FieldAccess, RegSpec}};\n\n\
-         use super::{{{imports}}};\n\n\
+         //! Reset domains, stability and fidelity come from specs/blocks/{name}.toml.\n\n\
          /// Number of registers of the block.\n\
          pub const REG_COUNT: usize = {regs};\n\n\
-         /// Window size of the `{name}` row of `c3_devices!`.\n\
+         /// Window size of the block in c3_devices!.\n\
          pub const BLOCK_SIZE: u32 = {size:#X};\n\n\
-         /// Every register of the block, in offset order.\n\
-         pub static REGS: [RegSpec; REG_COUNT] = [\n",
+         register_block! {{\n    \"{name}\";\n",
         name = b.name,
         regs = b.regs.len(),
         fields = b.field_count(),
         sources = source_doc(b),
         size = b.size,
-        imports = domains
-            .iter()
-            .map(String::as_str)
-            .chain(["field", "reg"])
-            .collect::<Vec<_>>()
-            .join(", "),
     );
-    for r in &b.regs {
+    for (i, r) in b.regs.iter().enumerate() {
         let _ = writeln!(
             out,
-            "reg(\"{}\", {:#05X}, {}, &[",
+            "    {i} {} @ {:#05X}, {}, {}, {} {{",
             r.name,
             r.off,
-            hex(r.reset)
+            domain_const(r.domain),
+            r.stable_read,
+            r.class
         );
+        let _ = writeln!(out, "        {:?}", r.cite);
         for f in &r.fields {
             let _ = writeln!(
                 out,
-                "field(\"{}\", {}, {}, FieldAccess::{}, {}),",
+                "        {}: {} + {} {} = {},",
                 f.field,
                 f.shift,
                 f.width,
@@ -250,40 +240,9 @@ pub fn render_block(b: &Block) -> String {
                 hex(r.field_reset(f))
             );
         }
-        let _ = writeln!(
-            out,
-            "], {}, {}, Fidelity::{}, \"{}\"),",
-            domain_const(r.domain),
-            r.stable_read,
-            r.class,
-            r.cite
-        );
+        out.push_str("    }\n");
     }
-    out.push_str("];\n\n/// Index of each register in [`REGS`].\npub mod idx {\n");
-    for (i, r) in b.regs.iter().enumerate() {
-        let _ = writeln!(out, "pub const {}: usize = {i};", r.name);
-    }
-    let _ = write!(
-        out,
-        "}}\n\n#[cfg(test)]\nmod tests {{\n\
-         #[test]\n\
-         fn table_is_consistent() {{\n\
-         super::super::check::table(\"{name}\", &super::REGS, super::BLOCK_SIZE);\n\
-         }}\n\n\
-         #[test]\n\
-         fn fields_decode() {{\n\
-         super::super::check::decode(\"{name}\", &super::REGS);\n\
-         }}\n\n\
-         #[test]\n\
-         fn resets_restore_the_table() {{\n\
-         super::super::check::resets(\"{name}\", &super::REGS);\n\
-         }}\n\n\
-         #[test]\n\
-         fn access_types_behave() {{\n\
-         super::super::check::access(\"{name}\", &super::REGS);\n\
-         }}\n}}\n",
-        name = b.name
-    );
+    out.push_str("}\n");
     out
 }
 
@@ -388,6 +347,7 @@ pub fn render_mod(blocks: &[Block]) -> String {
          use pemu_core::regstore::{FieldAccess, FieldSpec, RegSpec};\n\
          use pemu_core::reset::ResetDomain;\n\n",
     );
+    out.push_str(BLOCK_MACRO);
     for b in blocks {
         let _ = writeln!(
             out,
@@ -600,6 +560,51 @@ fn domain_mask(fields: &[&Row]) -> Option<u8> {
     }
     mask
 }
+
+/// Share the index, reset and conformance test definitions across all blocks.
+const BLOCK_MACRO: &str = r#"
+// A register name defines both its table row and its public index. Each field
+// lists its bit shift, width, access and unshifted reset value. Reconstruct
+// the register reset from those same fields at compile time.
+macro_rules! register_block {
+    ($block:literal; $(
+        $i:literal $name:ident @ $off:literal, $domain:ident, $stable:literal, $class:ident {
+            $cite:literal
+            $( $field:ident : $shift:literal + $width:literal $access:ident = $reset:literal, )*
+        }
+    )*) => {
+        /// Every register of the block, in offset order.
+        pub static REGS: [pemu_core::regstore::RegSpec; REG_COUNT] = [
+            $(super::reg(stringify!($name), $off, 0u32 $(| ($reset << $shift))*,
+                &[$(super::field(stringify!($field), $shift, $width,
+                    pemu_core::regstore::FieldAccess::$access, $reset)),*],
+                super::$domain, $stable, pemu_core::fidelity::Fidelity::$class, $cite)),*
+        ];
+
+        /// Index of each register in [`REGS`].
+        pub mod idx {
+            $(pub const $name: usize = $i;)*
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::super::check;
+            use super::{BLOCK_SIZE, REGS, idx};
+            #[test]
+            fn table_is_consistent() {
+                check::table($block, &REGS, BLOCK_SIZE);
+                $(assert_eq!(REGS[idx::$name].name, stringify!($name));)*
+            }
+            #[test]
+            fn fields_decode() { check::decode($block, &REGS); }
+            #[test]
+            fn resets_restore_the_table() { check::resets($block, &REGS); }
+            #[test]
+            fn access_types_behave() { check::access($block, &REGS); }
+        }
+    };
+}
+"#;
 
 /// Module documentation of the generated `gen/mod.rs`.
 const MOD_DOC: &str = r#"//!

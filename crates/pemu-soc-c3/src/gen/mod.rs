@@ -19,6 +19,47 @@ use pemu_core::fidelity::Fidelity;
 use pemu_core::regstore::{FieldAccess, FieldSpec, RegSpec};
 use pemu_core::reset::ResetDomain;
 
+// A register name defines both its table row and its public index. Each field
+// lists its bit shift, width, access and unshifted reset value. Reconstruct
+// the register reset from those same fields at compile time.
+macro_rules! register_block {
+    ($block:literal; $(
+        $i:literal $name:ident @ $off:literal, $domain:ident, $stable:literal, $class:ident {
+            $cite:literal
+            $( $field:ident : $shift:literal + $width:literal $access:ident = $reset:literal, )*
+        }
+    )*) => {
+        /// Every register of the block, in offset order.
+        pub static REGS: [pemu_core::regstore::RegSpec; REG_COUNT] = [
+            $(super::reg(stringify!($name), $off, 0u32 $(| ($reset << $shift))*,
+                &[$(super::field(stringify!($field), $shift, $width,
+                    pemu_core::regstore::FieldAccess::$access, $reset)),*],
+                super::$domain, $stable, pemu_core::fidelity::Fidelity::$class, $cite)),*
+        ];
+
+        /// Index of each register in [`REGS`].
+        pub mod idx {
+            $(pub const $name: usize = $i;)*
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::super::check;
+            use super::{BLOCK_SIZE, REGS, idx};
+            #[test]
+            fn table_is_consistent() {
+                check::table($block, &REGS, BLOCK_SIZE);
+                $(assert_eq!(REGS[idx::$name].name, stringify!($name));)*
+            }
+            #[test]
+            fn fields_decode() { check::decode($block, &REGS); }
+            #[test]
+            fn resets_restore_the_table() { check::resets($block, &REGS); }
+            #[test]
+            fn access_types_behave() { check::access($block, &REGS); }
+        }
+    };
+}
 /// Register table of the `apb_ctrl` block.
 pub mod regs_apb_ctrl;
 /// Register table of the `assist_debug` block.

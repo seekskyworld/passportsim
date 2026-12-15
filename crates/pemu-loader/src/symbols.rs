@@ -60,8 +60,9 @@ pub struct SymbolTable {
     /// Indexes of defined symbols, sorted by address, then table order.
     by_addr: Vec<usize>,
     by_name: BTreeMap<String, Vec<usize>>,
-    /// Largest size of a defined symbol, bounding the backward scan of [`SymbolTable::covering`].
-    max_size: u32,
+    /// Nonempty symbols in address order, paired with the greatest exclusive
+    /// end seen so far. A large symbol only extends searches where it can overlap.
+    ranges: Vec<(usize, u64)>,
 }
 
 impl SymbolTable {
@@ -72,12 +73,20 @@ impl SymbolTable {
         for (i, s) in syms.iter().enumerate() {
             by_name.entry(s.name.clone()).or_default().push(i);
         }
-        let max_size = by_addr.iter().map(|&i| syms[i].size).max().unwrap_or(0);
+        let mut reach = 0;
+        let mut ranges = Vec::new();
+        for &i in &by_addr {
+            let s = &syms[i];
+            if s.size != 0 {
+                reach = reach.max(u64::from(s.addr) + u64::from(s.size));
+                ranges.push((i, reach));
+            }
+        }
         SymbolTable {
             syms,
             by_addr,
             by_name,
-            max_size,
+            ranges,
         }
     }
 
@@ -129,16 +138,20 @@ impl SymbolTable {
 
     /// Defined symbols with a non-zero size that overlap `[start, end)`, in address order.
     pub fn overlapping(&self, start: u32, end: u64) -> Vec<&Symbol> {
+        let start = u64::from(start);
+        if start >= end {
+            return Vec::new();
+        }
         let upper = self
-            .by_addr
-            .partition_point(|&i| u64::from(self.syms[i].addr) < end);
+            .ranges
+            .partition_point(|&(i, _)| u64::from(self.syms[i].addr) < end);
         let mut out = Vec::new();
-        for &i in self.by_addr[..upper].iter().rev() {
-            let s = &self.syms[i];
-            if u64::from(s.addr) + u64::from(self.max_size) <= u64::from(start) {
+        for &(i, reach) in self.ranges[..upper].iter().rev() {
+            if reach <= start {
                 break;
             }
-            if s.size > 0 && u64::from(s.addr) + u64::from(s.size) > u64::from(start) {
+            let s = &self.syms[i];
+            if u64::from(s.addr) + u64::from(s.size) > start {
                 out.push(s);
             }
         }
@@ -199,6 +212,55 @@ mod tests {
         assert_eq!(t.addr_of("helper"), Some(0x300));
         assert_eq!(t.lookup("ext"), None);
         assert_eq!(t.named("ext").count(), 1);
+    }
+
+    #[test]
+    fn interval_queries_match_a_full_scan_including_aliases_and_empty_ranges() {
+        let mut seed = 17u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed
+        };
+        for base in [0, 0x4000_0000, u32::MAX - 255] {
+            let mut symbols = Vec::new();
+            for i in 0..128 {
+                let mut s = sym(
+                    &i.to_string(),
+                    base + (next() >> 26),
+                    next() >> 27,
+                    SymKind::Func,
+                    SymBind::Local,
+                );
+                if i % 7 == 0 {
+                    s.section = SymSection::Undefined;
+                }
+                symbols.push(s);
+            }
+            let t = SymbolTable::new(symbols);
+            for offset in 0..=96u32 {
+                let start = base + offset;
+                for len in [0, 1, 2, 15, 255] {
+                    let end = u64::from(start) + len;
+                    let mut want: Vec<_> = t
+                        .iter()
+                        .filter(|s| {
+                            s.is_defined()
+                                && s.size > 0
+                                && u64::from(s.addr).max(u64::from(start))
+                                    < end.min(u64::from(s.addr) + u64::from(s.size))
+                        })
+                        .collect();
+                    want.sort_by_key(|s| s.addr);
+                    assert_eq!(t.overlapping(start, end), want);
+                    if len == 1 {
+                        assert_eq!(t.covering(start), want);
+                    }
+                }
+            }
+        }
+        let t = table();
+        assert!(t.overlapping(0x100, 0x100).is_empty());
+        assert!(t.overlapping(0x101, 0x100).is_empty());
     }
 
     #[test]

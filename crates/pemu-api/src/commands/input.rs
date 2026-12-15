@@ -543,6 +543,23 @@ mod tests {
     }
 
     #[test]
+    fn power_duration_depends_on_the_rail_unless_explicit() {
+        for rail in [false, true] {
+            for action in [Action::Click, Action::Hold] {
+                let mut input = args(Button::Power, action);
+                assert_eq!(
+                    input.press_len(rail),
+                    VTime::from_ms(if rail { 2200 } else { 600 })
+                );
+                for ms in 0..=2500 {
+                    input.duration = Some(VTime::from_ms(ms));
+                    assert_eq!(input.press_len(rail), VTime::from_ms(ms));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_click_journals_both_edges_and_settles_for_250_ms() {
         let (mut pool, id) = started(TestMachine::new());
         let session = pool.session_mut(id).expect("the scripted instance");

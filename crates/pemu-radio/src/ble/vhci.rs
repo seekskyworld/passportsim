@@ -2458,25 +2458,49 @@ mod tests {
 
     #[test]
     fn late_advertising_callback_rearms_without_consuming_the_next_event() {
-        let mut h = host();
-        let mut g = Guest {
-            now: VTime::from_us(101),
-            ..Default::default()
-        };
-        let mut radio = BleState::default();
-        radio.controller.advertising.enabled = true;
-        radio.air.adv_timer_us = Some(100);
-        let mut bytes = radio.encode();
-        h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
-        let after = BleState::decode(&bytes).unwrap();
-        assert_eq!(after.air.adv_events, 1);
-        assert!(after.air.adv_timer_us.is_some_and(|at| at > 101));
-        assert_eq!(
-            g.sched.next_time(),
-            after.air.adv_timer_us.map(VTime::from_us)
-        );
-        h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
-        assert_eq!(BleState::decode(&bytes).unwrap(), after);
+        for delay in [0, 1, 2, 7, 100, 1_000, 40_000, 1_000_000, u32::MAX as u64] {
+            for sleep in [
+                ModemSleep::Unsupported,
+                ModemSleep::Disabled,
+                ModemSleep::Enabled,
+            ] {
+                let now = 100 + delay;
+                let mut h = host();
+                let mut g = Guest {
+                    now: VTime::from_us(now),
+                    ..Default::default()
+                };
+                let mut radio = BleState::default();
+                radio.controller.advertising.enabled = true;
+                radio.modem_sleep = sleep;
+                radio.air.adv_timer_us = Some(100);
+                let mut bytes = radio.encode();
+                h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
+                let after = BleState::decode(&bytes).unwrap();
+                assert_eq!(after.air.adv_events, 1);
+                assert_eq!(after.modem_sleep, sleep);
+                // A long stall can leave more than one event due. The clock
+                // advances from the scheduled instant, not the arrival time.
+                let next = after.air.adv_timer_us.unwrap();
+                assert!(next > 100);
+                if delay <= 1 {
+                    assert!(next > now);
+                }
+                if delay == u32::MAX as u64 {
+                    assert!(next < now);
+                }
+                // The scheduler clamps overdue deadlines to the present.
+                assert_eq!(g.sched.next_time(), Some(VTime::from_us(next.max(now))));
+                h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
+                let second = BleState::decode(&bytes).unwrap();
+                if next > now {
+                    assert_eq!(second, after);
+                } else {
+                    assert_eq!(second.air.adv_events, 2);
+                    assert!(second.air.adv_timer_us.unwrap() > next);
+                }
+            }
+        }
     }
 
     #[test]

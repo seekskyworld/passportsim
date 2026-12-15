@@ -409,21 +409,19 @@ fn register_tables_group_rows_and_derive_resets_and_domains() {
     for needle in [
         "pub const REG_COUNT: usize = 1;",
         "pub const BLOCK_SIZE: u32 = 0x1000;",
-        "reg(\"UART_CLKDIV\", 0x014, 0x0010_02B6",
-        "field(\"UART_CLKDIV\", 0, 12, FieldAccess::Rw, 0x2B6)",
-        "field(\"UART_CLKDIV_FRAG\", 20, 4, FieldAccess::Rw, 0x1)",
-        "DOMAIN_CHIP_SYSTEM_CORE, false, Fidelity::U, \"IDF v5.5.3 \
-         soc/esp32c3/register/soc/uart0_reg.h:1\"",
-        "pub const UART_CLKDIV: usize = 0;",
-        "check::table(\"uart0\", &super::REGS, super::BLOCK_SIZE)",
-        "check::decode(\"uart0\", &super::REGS)",
-        "check::resets(\"uart0\", &super::REGS)",
-        "check::access(\"uart0\", &super::REGS)",
+        "0 UART_CLKDIV @ 0x014, DOMAIN_CHIP_SYSTEM_CORE, false, U",
+        "UART_CLKDIV: 0 + 12 Rw = 0x2B6,",
+        "UART_CLKDIV_FRAG: 20 + 4 Rw = 0x1,",
+        "IDF v5.5.3 soc/esp32c3/register/soc/uart0_reg.h:1",
     ] {
         assert!(text.contains(needle), "{needle}");
     }
     let module = regs::render_mod(&blocks);
     for needle in [
+        "check::table($block, &REGS, BLOCK_SIZE)",
+        "check::decode($block, &REGS)",
+        "check::resets($block, &REGS)",
+        "check::access($block, &REGS)",
         "pub mod regs_uart0;",
         "pub mod regs_rtc_cntl;",
         "pub const DOMAIN_CHIP_SYSTEM: ResetDomain = ResetDomain(0x3);",

@@ -354,3 +354,59 @@ impl Chip for Battery {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+
+    #[test]
+    fn charge_is_bounded_and_reflashing_does_not_change_the_cell() {
+        for initial in [0, 1, 1000, 49_999, 80_000, 99_999, 100_000, u32::MAX] {
+            let mut battery = Battery::new(BatteryConfig::default(), initial);
+            let mut seed = initial;
+            for _ in 0..512 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let usb = seed & 1 != 0;
+                battery.set_usb_5v(usb);
+                battery.set_rail_on(seed & 2 != 0);
+                let before = battery.soc_milli();
+                let current = battery.net_ma();
+                if !usb {
+                    assert!(current <= 0);
+                }
+                if !battery.rail_on() {
+                    assert!(current >= 0);
+                }
+                let t = VTime(battery.updated().0 + u64::from(seed) * 10_000);
+                battery.advance(t);
+                let after = battery.soc_milli();
+                assert!(after <= 100_000);
+                if current <= 0 {
+                    assert!(after <= before);
+                }
+                if current >= 0 {
+                    assert!(after >= before);
+                }
+                let cell = (
+                    battery.charge_ma_us,
+                    battery.terminal_mv(),
+                    battery.net_ma(),
+                    battery.charge_done(),
+                );
+                battery.advance(t);
+                battery.advance(VTime(0));
+                battery.restart_clock();
+                assert_eq!(battery.updated(), VTime(0));
+                assert_eq!(
+                    cell,
+                    (
+                        battery.charge_ma_us,
+                        battery.terminal_mv(),
+                        battery.net_ma(),
+                        battery.charge_done()
+                    )
+                );
+            }
+        }
+    }
+}

@@ -171,14 +171,26 @@ mod tests {
             psk: vec![],
         };
         assert!(selected(&ap));
-        ap.bssid[5] = 2;
-        assert!(!selected(&ap));
-        ap.bssid[5] = 1;
-        ap.authmode = 3;
-        assert!(!selected(&ap));
+        for bit in 0..48 {
+            ap.bssid[bit / 8] ^= 1 << (bit % 8);
+            assert!(!selected(&ap));
+            ap.bssid[bit / 8] ^= 1 << (bit % 8);
+        }
+        for auth in 0..=u8::MAX {
+            ap.authmode = auth;
+            assert_eq!(selected(&ap), auth == 0);
+        }
         ap.authmode = 0;
-        ap.ssid = "other".into();
-        assert!(!selected(&ap));
+        for len in 1..=64 {
+            ap.psk = vec![42; len];
+            assert!(!selected(&ap));
+        }
+        ap.psk.clear();
+        for end in 0..ap.ssid.len() {
+            let mut shorter = ap.clone();
+            shorter.ssid.truncate(end);
+            assert!(!selected(&shorter));
+        }
     }
 
     #[test]
