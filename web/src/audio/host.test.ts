@@ -282,3 +282,12 @@ describe("the live microphone", () => {
     expect(browser.sources[0]?.disconnected).toBe(true);
   });
 });
+
+test("a capture node failure stops every granted microphone track", async () => {
+  const grant = granted();
+  const browser = fakeBrowser(grant.getUserMedia);
+  browser.context.createMediaStreamSource = () => { throw Error("capture unavailable"); };
+  const host = await attachedHost(browser.deps);
+  expect((await host.startMicrophone()).ok).toBe(false);
+  expect(grant.track.stopped).toBe(true);
+});

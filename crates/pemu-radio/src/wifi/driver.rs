@@ -33,6 +33,8 @@ use crate::lan::gateway::Lan;
 use crate::lan::pcap::{self, Capture};
 
 pub const ESP_OK: u32 = 0;
+pub const ESP_FAIL: u32 = u32::MAX;
+pub const ESP_ERR_WIFI_NOT_CONNECT: u32 = 0x300f;
 pub const ESP_ERR_NO_MEM: u32 = 0x101;
 pub const ESP_ERR_INVALID_ARG: u32 = 0x102;
 /// 12289: a Wi-Fi API before `esp_wifi_init`.
@@ -52,6 +54,9 @@ pub const ESP_ERR_WIFI_NOT_ASSOC: u32 = 0x3015;
 pub const MODE_STA: u32 = 1;
 /// `WIFI_MODE_AP`; it and `WIFI_MODE_APSTA` create the SoftAP interface.
 pub const MODE_AP: u32 = 2;
+// wifi_event_t in IDF 5.5.3. The guest uses these to bring its AP netif up and down.
+const EVENT_AP_START: u32 = 12;
+const EVENT_AP_STOP: u32 = 13;
 /// `WIFI_MODE_APSTA` (`esp_wifi_types_generic.h`).
 pub const MAX_MODE: u32 = 3;
 /// `WIFI_STORAGE_RAM`.
@@ -116,6 +121,10 @@ pub mod handler {
     pub const TX: u16 = 19;
     /// `esp_wifi_internal_set_sta_ip`, which `esp_netif`'s `GOT_IP` handler calls.
     pub const SET_STA_IP: u16 = 20;
+    pub const SET_PS: u16 = 21;
+    pub const SCAN_GET_AP_RECORD: u16 = 22;
+    pub const CLEAR_AP_LIST: u16 = 23;
+    pub const STA_GET_AP_INFO: u16 = 24;
 }
 
 /// `GOT_IP` is deliberately not a driver state: the address comes from lwIP's DHCP client over
@@ -180,6 +189,40 @@ snap_struct!(Outgoing {
     tag,
     payload
 });
+
+/// Wi-Fi modem policy. Packet timing still follows the virtual LAN.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PowerSave {
+    None,
+    #[default]
+    MinModem,
+    MaxModem,
+}
+
+// Omit the default at the end of the state for compatibility with older snapshots.
+impl SnapValue for PowerSave {
+    fn snap_write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::MinModem => {}
+            Self::None => out.push(0xc0),
+            Self::MaxModem => out.push(0xc2),
+        }
+    }
+
+    fn snap_read(r: &mut SnapReader<'_>) -> Result<Self, SnapError> {
+        if r.is_empty() {
+            return Ok(Self::MinModem);
+        }
+        match r.byte()? {
+            0xc0 => Ok(Self::None),
+            0xc2 => Ok(Self::MaxModem),
+            _ => Err(SnapError::Malformed {
+                at: "hle.machine",
+                reason: "unknown Wi-Fi power save mode",
+            }),
+        }
+    }
+}
 
 /// Kept as bytes in the machine's `hle.machine` section.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -249,6 +292,7 @@ pub struct WifiState {
     /// Virtual microseconds of the first `esp_wifi_internal_set_sta_ip`, 0 for none: `esp_netif`'s
     /// `GOT_IP` handler makes that call, so it is when the guest had its address.
     pub sta_ip_us: u64,
+    pub power_save: PowerSave,
 }
 
 snap_struct!(WifiState {
@@ -288,6 +332,7 @@ snap_struct!(WifiState {
     tx_frames,
     tx_refused,
     sta_ip_us,
+    power_save,
 });
 
 impl WifiState {
@@ -311,6 +356,18 @@ impl WifiState {
         let mut out = Vec::new();
         self.snap_write(&mut out);
         out
+    }
+
+    /// Only a running AI Passport guest with a registered AP receive callback
+    /// can service the local setup request.
+    pub fn portal_ready(&self) -> bool {
+        self.state.started()
+            && self.mode & MODE_AP != 0
+            && self.rxcb.get(1).copied().unwrap_or(0) != 0
+            && self
+                .config
+                .get(1)
+                .is_some_and(|cfg| cfg.starts_with(b"AI-PASSPORT-"))
     }
 
     pub fn config_of(&self, ifx: usize) -> Vec<u8> {
@@ -420,6 +477,10 @@ fn handler_name(kind: HandlerKind) -> Option<&'static str> {
         handler::CONNECT => "wifi.connect",
         handler::DISCONNECT => "wifi.disconnect",
         handler::TX => "wifi.tx",
+        handler::SET_PS => "wifi.set_ps",
+        handler::SCAN_GET_AP_RECORD => "wifi.scan_get_ap_record",
+        handler::CLEAR_AP_LIST => "wifi.clear_ap_list",
+        handler::STA_GET_AP_INFO => "wifi.sta_get_ap_info",
         handler::SET_STA_IP => "wifi.set_sta_ip",
         _ if kind == worker_handler(MagicKind::WifiWorker) => "wifi.worker",
         _ => return None,
@@ -614,10 +675,16 @@ impl WifiHost {
                     self.profile.driver.event_sta_start,
                     &[],
                 );
+                if words[w::MODE] & MODE_AP != 0 {
+                    self.queue_at(st, g, due + POST_US, EVENT_AP_START, &[]);
+                }
                 st.queue(due + POST_US, work::WAKE, Vec::new());
                 self.park_caller("wifi.start", st, words, g)
             }
             Stage::Stop => {
+                if st.mode & MODE_AP != 0 {
+                    self.queue_event(st, g, EVENT_AP_STOP, &[], false);
+                }
                 self.queue_event(st, g, self.profile.driver.event_sta_stop, &[], true);
                 self.park_caller("wifi.stop", st, words, g)
             }
@@ -1120,7 +1187,17 @@ impl WifiHost {
                 if a0 > MAX_MODE {
                     return ret(ESP_ERR_INVALID_ARG);
                 }
+                // A provisioning portal adds an AP after the station is already running.
+                let change_ap = st.state.started() && (st.mode ^ a0) & MODE_AP != 0;
                 st.mode = a0;
+                if change_ap {
+                    let event = if a0 & MODE_AP != 0 {
+                        EVENT_AP_START
+                    } else {
+                        EVENT_AP_STOP
+                    };
+                    self.queue_event(st, g, event, &[], false);
+                }
                 ret(ESP_OK)
             }
             handler::GET_MODE => {
@@ -1219,6 +1296,57 @@ impl WifiHost {
                     Ok(()) => ret(ESP_OK),
                     Err(_) => hle_common::fault("wifi", "the record count", a0),
                 }
+            }
+            handler::SET_PS => {
+                st.power_save = match a0 {
+                    0 => PowerSave::None,
+                    1 => PowerSave::MinModem,
+                    2 => PowerSave::MaxModem,
+                    _ => return ret(ESP_ERR_INVALID_ARG),
+                };
+                ret(ESP_OK)
+            }
+            handler::CLEAR_AP_LIST => {
+                if !st.state.started() {
+                    return ret(ESP_ERR_WIFI_NOT_STARTED);
+                }
+                st.records.clear();
+                ret(ESP_OK)
+            }
+            handler::SCAN_GET_AP_RECORD | handler::STA_GET_AP_INFO => {
+                if a0 == 0 {
+                    return ret(ESP_ERR_INVALID_ARG);
+                }
+                let ap = if kind == handler::STA_GET_AP_INFO {
+                    if st.mode & MODE_STA == 0 {
+                        return ret(ESP_ERR_WIFI_CONN);
+                    }
+                    let Some(peer) = st
+                        .peer
+                        .as_ref()
+                        .filter(|_| st.state == DriverState::Connected)
+                    else {
+                        return ret(ESP_ERR_WIFI_NOT_CONNECT);
+                    };
+                    peer
+                } else {
+                    if !st.state.started() {
+                        return ret(ESP_ERR_WIFI_NOT_STARTED);
+                    }
+                    let Some(ap) = st.records.first() else {
+                        return ret(ESP_FAIL);
+                    };
+                    ap
+                };
+                let mut bytes = vec![0u8; self.profile.driver.ap_record_bytes as usize];
+                super::ap::write_record(ap, &mut bytes);
+                if g.write(a0, &bytes).is_err() {
+                    return hle_common::fault("wifi", "AP record", a0);
+                }
+                if kind == handler::SCAN_GET_AP_RECORD {
+                    st.records.remove(0);
+                }
+                ret(ESP_OK)
             }
             handler::SCAN_GET_AP_RECORDS => {
                 if !st.state.started() {
@@ -1785,7 +1913,7 @@ impl WifiHost {
     /// public contract (`esp_private/wifi.h`, class B): stopped `ESP_ERR_WIFI_NOT_STARTED`, not
     /// associated `ESP_ERR_WIFI_NOT_ASSOC`, an interface the mode did not create `ESP_ERR_WIFI_CONN`,
     /// an unknown one `ESP_ERR_WIFI_IF`, empty or over the MTU `ESP_ERR_INVALID_ARG`. A frame on a
-    /// created SoftAP is refused by name: there is no access-point model.
+    /// SoftAP stays isolated from the station LAN and reaches only the virtual setup client.
     fn tx(&self, st: &mut WifiState, g: &mut dyn GuestView) -> HleAction {
         let (ifx, buffer, len) = (g.reg(A0), g.reg(A0 + 1), g.reg(A0 + 2) & 0xFFFF);
         let inited = match self.inited(g) {
@@ -1799,17 +1927,11 @@ impl WifiHost {
             Some(ESP_ERR_WIFI_IF)
         } else if ifx == 1 && st.mode & MODE_AP == 0 {
             Some(ESP_ERR_WIFI_CONN)
-        } else if ifx == 1 {
-            return HleAction::Fail(HleError::new(
-                HleErrorKind::Handler,
-                "wifi.tx: a frame on the SoftAP interface, which is unmodelled: the virtual LAN \
-                 has a station side only",
-            ));
         } else if buffer == 0 || len == 0 || len > max {
             Some(ESP_ERR_INVALID_ARG)
         } else if !st.state.started() {
             Some(ESP_ERR_WIFI_NOT_STARTED)
-        } else if st.state != DriverState::Connected {
+        } else if ifx == 0 && st.state != DriverState::Connected {
             Some(ESP_ERR_WIFI_NOT_ASSOC)
         } else {
             None
@@ -1825,6 +1947,16 @@ impl WifiHost {
         let now = g.now().as_us();
         st.tx_frames += 1;
         st.capture.record(now, pcap::dir::TX, &frame);
+        if ifx == 1 {
+            // An isolated AP has no peers until the lab client is selected.
+            if st.aps.iter().any(super::portal::selected)
+                && st.portal_ready()
+                && let Some(answer) = super::portal::reply(&frame)
+            {
+                self.receive_frame(st, g, 1, &answer);
+            }
+            return ret(ESP_OK);
+        }
         for answer in st.lan.input(now, &frame) {
             self.receive_frame(st, g, 0, &answer);
         }
@@ -1876,6 +2008,10 @@ impl WifiHost {
             "wifi.connect" => self.connect(&mut st, g),
             "wifi.disconnect" => self.disconnect(&mut st, &mut words, g, &resume),
             "wifi.tx" => self.tx(&mut st, g),
+            "wifi.set_ps" => self.immediate(handler::SET_PS, &mut st, g),
+            "wifi.scan_get_ap_record" => self.immediate(handler::SCAN_GET_AP_RECORD, &mut st, g),
+            "wifi.clear_ap_list" => self.immediate(handler::CLEAR_AP_LIST, &mut st, g),
+            "wifi.sta_get_ap_info" => self.immediate(handler::STA_GET_AP_INFO, &mut st, g),
             "wifi.set_sta_ip" => self.set_sta_ip(&mut st, g),
             other => HleAction::Fail(HleError::new(
                 HleErrorKind::Handler,
@@ -2042,7 +2178,7 @@ impl ModuleHost for WifiHost {
         &mut self,
         state: &mut Vec<u8>,
         payload: &[u8],
-        _g: &mut dyn GuestView,
+        g: &mut dyn GuestView,
     ) -> Result<Vec<RadioEvent>, HleError> {
         let mut r = SnapReader::new(payload, "input.env.wifi_aps");
         let aps = Vec::<ScriptedAp>::snap_read(&mut r).map_err(|e| {
@@ -2067,7 +2203,12 @@ impl ModuleHost for WifiHost {
             ));
         }
         let mut st = WifiState::decode(state)?;
+        let start =
+            aps.iter().any(super::portal::selected) && !st.aps.iter().any(super::portal::selected);
         st.aps = aps;
+        if start && st.portal_ready() {
+            self.receive_frame(&mut st, g, 1, &super::portal::discover());
+        }
         *state = st.encode();
         Ok(Vec::new())
     }
@@ -3344,6 +3485,85 @@ mod tests {
                 b"scripted-key".to_vec()
             },
         }
+    }
+
+    #[test]
+    fn provisioning_reads_one_ap_at_a_time_and_tracks_power_save() {
+        let mut h = host();
+        let mut g = Guest::default();
+        let mut st = Vec::new();
+        h.workers(WakeMode::U5Polling);
+        g.write(EVENT_BASE_AT, &EVENT_BASE.to_le_bytes()).unwrap();
+        run_to_started(&mut h, &mut st, &mut g);
+        let mut state = WifiState::decode(&st).unwrap();
+        state.mode = MODE_STA;
+        state.records = vec![ap("first", -30, 1, 0), ap("second", -60, 6, 0)];
+        st = state.encode();
+        assert_eq!(
+            run_immediate(&mut h, &mut st, &mut g, handler::SET_PS, [3, 0]),
+            ESP_ERR_INVALID_ARG
+        );
+        assert_eq!(
+            run_immediate(&mut h, &mut st, &mut g, handler::SET_PS, [0, 0]),
+            ESP_OK
+        );
+        assert_eq!(WifiState::decode(&st).unwrap().power_save, PowerSave::None);
+        assert_eq!(
+            run_immediate(&mut h, &mut st, &mut g, handler::STA_GET_AP_INFO, [OUT, 0]),
+            ESP_ERR_WIFI_NOT_CONNECT
+        );
+        assert_eq!(
+            run_immediate(
+                &mut h,
+                &mut st,
+                &mut g,
+                handler::SCAN_GET_AP_RECORD,
+                [OUT, 0]
+            ),
+            ESP_OK
+        );
+        let mut name = [0u8; 5];
+        g.read(OUT + 6, &mut name).unwrap();
+        assert_eq!(&name, b"first");
+        assert_eq!(WifiState::decode(&st).unwrap().records.len(), 1);
+        assert_eq!(
+            run_immediate(&mut h, &mut st, &mut g, handler::CLEAR_AP_LIST, [0, 0]),
+            ESP_OK
+        );
+        assert_eq!(
+            run_immediate(
+                &mut h,
+                &mut st,
+                &mut g,
+                handler::SCAN_GET_AP_RECORD,
+                [OUT, 0]
+            ),
+            ESP_FAIL
+        );
+    }
+
+    #[test]
+    fn adding_and_removing_an_ap_notifies_the_guest_once_per_transition() {
+        let mut h = host();
+        let mut g = Guest::default();
+        let mut st = Vec::new();
+        h.workers(WakeMode::U5Polling);
+        g.write(EVENT_BASE_AT, &EVENT_BASE.to_le_bytes()).unwrap();
+        run_to_started(&mut h, &mut st, &mut g);
+        for mode in [MODE_STA, MODE_STA | MODE_AP, MODE_STA | MODE_AP, MODE_STA] {
+            assert_eq!(
+                run_immediate(&mut h, &mut st, &mut g, handler::SET_MODE, [mode, 0]),
+                ESP_OK
+            );
+        }
+        let state = WifiState::decode(&st).unwrap();
+        let ids = state
+            .outbox
+            .iter()
+            .filter(|e| e.tag == work::POST)
+            .map(|e| word_at(&e.payload, 0))
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [12, 13]);
     }
 
     fn run_to_started(h: &mut WifiHost, st: &mut Vec<u8>, g: &mut Guest) -> u64 {

@@ -8,7 +8,7 @@
 //   /play-site/api/plays/id/<number>   which firmware a play publishes
 //   /play-site/api/download/<...>      that firmware
 //
-// It is an allowlist, not a proxy: the upstream host is fixed, no query and no header of the
+// It is an allowlist, not a proxy: the upstream hosts are fixed, no query and no header of the
 // visitor's request is passed on (so no cookie), and the answer is rebuilt from the body and three
 // headers. Nothing is stored or logged here. Plain JavaScript with no imports, shipped as written:
 // `cargo xtask package` copies this file into the bundle (`xtask/src/package/cloudflare.rs`), and
@@ -20,6 +20,8 @@
 
 /** The site relayed to. */
 const UPSTREAM = "https://ai-passport.folotoy.cn";
+// Only the play site's download endpoint may direct us to a content-addressed firmware file.
+const FIRMWARE_CDN = /^https:\/\/s\.folotoy\.cn\/firmwares\/sha256\/[a-f0-9]{64}\.bin$/;
 
 /** The path prefix, on the page's origin, that this script answers. */
 const RELAY_PREFIX = "/play-site";
@@ -104,13 +106,23 @@ async function relay(request, fetchUpstream = fetch) {
   if (site !== null && site !== "same-origin") {
     return refusal(403, "the relay answers this site's own page only");
   }
+  // Use fresh headers for each hop. Never forward cookies, credentials or a query.
+  const requestFile = (url) => fetchUpstream(url, {
+    method: "GET", redirect: "manual", headers: { accept: "application/json, application/octet-stream" },
+  });
+  let source = upstream;
   let response;
   try {
-    // A fresh request: the fixed address and nothing of the visitor's. A redirect is not followed,
-    // so the relay never asks a host other than the one named above.
-    response = await fetchUpstream(upstream, { method: "GET", redirect: "manual", headers: { accept: "application/json, application/octet-stream" } });
+    response = await requestFile(source);
+    const location = response.headers.get("location");
+    if (url.pathname.startsWith(RELAY_PREFIX + "/api/download/") && response.status === 302 &&
+        location && FIRMWARE_CDN.test(location)) {
+      await response.body?.cancel();
+      source = location;
+      response = await requestFile(source);
+    }
   } catch (error) {
-    return refusal(502, `${new URL(UPSTREAM).host} could not be reached: ${error instanceof Error ? error.message : String(error)}`);
+    return refusal(502, `${new URL(source).host} could not be reached: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (response.status === 404) {
     await response.body?.cancel();
@@ -118,7 +130,7 @@ async function relay(request, fetchUpstream = fetch) {
   }
   if (!response.ok) {
     await response.body?.cancel();
-    return refusal(502, `${new URL(UPSTREAM).host} answered HTTP ${response.status}`);
+    return refusal(502, `${new URL(source).host} answered HTTP ${response.status}`);
   }
   const headers = { "content-type": response.headers.get("content-type") ?? "application/octet-stream" };
   // A length is passed on only when it counts the bytes of the body as sent here.
@@ -127,7 +139,7 @@ async function relay(request, fetchUpstream = fetch) {
   if (length !== null && /^[0-9]+$/.test(length) && !encoded) {
     if (Number(length) > MAX_FIRMWARE_BYTES) {
       await response.body?.cancel();
-      return refusal(502, `${new URL(UPSTREAM).host} answered with ${length} bytes, over the ${MAX_FIRMWARE_BYTES} the relay passes on`);
+      return refusal(502, `${new URL(source).host} answered with ${length} bytes, over the ${MAX_FIRMWARE_BYTES} the relay passes on`);
     }
     headers["content-length"] = length;
     return answer(200, response.body, headers);

@@ -30,6 +30,11 @@ pub trait MachineApi {
     }
     fn io(&mut self) -> &mut HostIo;
     fn now(&self) -> VTime;
+    /// Physical board supply, independent of CPU sleep or session lifecycle.
+    /// Backends without a board defer to the caller's lifecycle estimate.
+    fn board_rail_on(&self) -> Option<bool> {
+        None
+    }
     fn guest_mem(&mut self) -> GuestMem<'_>;
     /// Drains ledger deltas since the last call.
     fn receipt(&mut self) -> Receipt;
@@ -80,6 +85,10 @@ impl MachineApi for Machine {
 
     fn now(&self) -> VTime {
         Machine::now(self)
+    }
+
+    fn board_rail_on(&self) -> Option<bool> {
+        Some(self.board().power.state().is_on())
     }
 
     fn guest_mem(&mut self) -> GuestMem<'_> {

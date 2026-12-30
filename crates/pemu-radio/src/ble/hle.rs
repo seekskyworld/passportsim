@@ -1,11 +1,11 @@
 //! The BLE radio module.
 //!
-//! [`BleModule`] binds `specs/hle/idf-5.5.3/ble.toml` fail-closed: each of the 7 VHCI functions
+//! [`BleModule`] binds `specs/hle/idf-5.5.3/ble.toml` fail-closed: each of the controller functions
 //! the image links must sit in its pinned section and match an accepted (size, skeleton hash)
 //! variant, the app's `idf_ver` must match the profile, and every nested-call target and data
 //! symbol the handlers use must be linked. Any failure refuses the whole module, and the machine
 //! arms the `DisabledFeature` tripwire at `esp_bt_controller_init`. An image that links none of
-//! the 7 functions binds nothing. Without an ELF, the module binds only when every name
+//! the controller functions binds nothing. Without an ELF, the module binds only when every name
 //! [`RadioModule::image_symbols`] lists is found in the image.
 
 use pemu_core::snap::SectionId;
@@ -86,12 +86,18 @@ impl RadioModule for BleModule {
     /// is not, so an image-only bind needs it found.
     fn image_symbols(&self) -> ModuleSymbols {
         let profile = BleProfile::load();
-        crate::hle_common::module_symbols(
+        // Sleep control is an extension to the original seven entry points. Older
+        // images do not link it. Only recovered, profile-checked functions bind.
+        let mut symbols = crate::hle_common::module_symbols(
             &profile.hooks,
             &profile.calls,
             &profile.data,
             &[super::vhci::NVS_CALIBRATION_SYMBOL],
-        )
+        );
+        symbols
+            .hooks
+            .retain(|name| !matches!(*name, "esp_bt_sleep_enable" | "esp_bt_sleep_disable"));
+        symbols
     }
 
     /// True when the btsnoop capture keeps key material. It adds no `SecretSet` member: a session

@@ -40,8 +40,9 @@ saisit le lien ou le numéro d'un jeu, la page demande à sa propre origine
 `/play-site/api/plays/id/<numéro>` puis `/play-site/api/download/...`, et le script du Worker
 transmet ces deux GET à `ai-passport.folotoy.cn` (`web/src/edge/playRelay.js`). C'est une liste
 d'autorisation, pas un proxy : l'hôte amont est fixe, tout autre chemin est un 404, ni la chaîne de
-requête, ni les cookies, ni les en-têtes du visiteur ne sont transmis, une redirection n'est pas
-suivie, et une requête faite par la page d'un autre site est refusée. Il ne stocke ni ne journalise
+requête, ni les cookies, ni les en-têtes du visiteur ne sont transmis. Les requêtes des autres sites sont refusées.
+Seuls les téléchargements de firmware peuvent suivre une unique redirection HTTP 302 vers
+`https://s.folotoy.cn/firmwares/sha256/<64 chiffres hexadécimaux minuscules>.bin`. Il ne stocke ni ne journalise
 rien ; comme tout serveur, il voit l'adresse du visiteur et le jeu demandé, et FoloToy voit une
 requête venant de Cloudflare. La page vérifie le firmware avec la taille et le SHA-256 annoncés par
 le site des jeux avant de le charger.

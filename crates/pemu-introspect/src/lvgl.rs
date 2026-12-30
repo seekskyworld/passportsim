@@ -19,6 +19,8 @@ use crate::GuestMemory;
 use crate::layout::Layouts;
 use crate::{IntrospectError, Warning};
 use pemu_loader::symbols::SymbolTable;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 /// Objects the walker will visit before declaring the tree unbounded.
 pub const MAX_OBJECTS: usize = 4096;
@@ -119,7 +121,7 @@ impl UiNode {
         self.text.as_ref().is_some_and(|t| !t.is_empty())
             || self.image.is_some()
             || self.value.is_some()
-            || !self.states().is_empty()
+            || STATES.iter().any(|(mask, _)| self.state & mask != 0)
             || self.is_interactive()
     }
 
@@ -135,29 +137,35 @@ impl UiNode {
     /// `- <class> ["<text>"] [<x>,<y> <w>x<h>] [<state>,...] [bg=] [border=] [value=] e<N>`,
     /// without the indent.
     pub fn render(&self, include_style: bool) -> String {
-        let mut out = format!("- {}", self.class);
+        let mut out = String::new();
+        self.append_to(&mut out, include_style);
+        out
+    }
+
+    fn append_to(&self, out: &mut String, include_style: bool) {
+        out.push_str("- ");
+        out.push_str(&self.class);
         if let Some(text) = &self.text {
-            out.push_str(&format!(" {:?}", text));
+            let _ = write!(out, " {:?}", text);
         }
-        out.push_str(&format!(" [{},{} {}x{}]", self.x, self.y, self.w, self.h));
+        let _ = write!(out, " [{},{} {}x{}]", self.x, self.y, self.w, self.h);
         for state in self.states() {
             out.push(' ');
             out.push_str(state);
         }
         if include_style {
             if let Some(bg) = self.bg {
-                out.push_str(&format!(" bg={}", bg.render()));
+                let _ = write!(out, " bg={}", bg.render());
             }
             if let Some(border) = self.border {
-                out.push_str(&format!(" border={}", border.render()));
+                let _ = write!(out, " border={}", border.render());
             }
         }
         if let Some((cur, min, max)) = self.value {
-            out.push_str(&format!(" value={cur}/{min}..{max}"));
+            let _ = write!(out, " value={cur}/{min}..{max}");
         }
         out.push(' ');
         out.push_str(&self.reference);
-        out
     }
 }
 
@@ -176,6 +184,17 @@ pub struct UiTree {
 
 impl UiTree {
     pub fn node(&self, reference: &str) -> Option<&UiNode> {
+        // walk_ui assigns e1..eN in vector order. Verify the slot, since
+        // tools can also supply reordered trees or their own reference names.
+        if let Some(node) = reference
+            .strip_prefix('e')
+            .and_then(|id| id.parse::<usize>().ok())
+            .and_then(|id| id.checked_sub(1))
+            .and_then(|i| self.nodes.get(i))
+            && node.reference == reference
+        {
+            return Some(node);
+        }
         self.nodes.iter().find(|n| n.reference == reference)
     }
 
@@ -217,30 +236,54 @@ impl UiTree {
 
     /// One node per line, two spaces of indent per level, fields in a fixed order.
     pub fn render(&self, prune: Prune, include_style: bool) -> String {
-        let keep = self.kept(prune);
+        // As with at(), the first occurrence wins if a child appears twice.
+        let mut index = BTreeMap::new();
+        for (i, node) in self.nodes.iter().enumerate() {
+            index.entry(node.obj).or_insert(i);
+        }
+        let keep = self.kept(prune, &index);
+        let mut indent = Vec::with_capacity(self.nodes.len());
         let mut out = String::new();
         for (i, node) in self.nodes.iter().enumerate() {
-            if !keep[i] {
-                continue;
+            // Parents precede children in walk_ui. Count through a collapsed
+            // parent without adding an indentation level for it.
+            let mut level = 0usize;
+            let mut parent = node.parent;
+            for _ in 0..self.nodes.len() {
+                if parent == 0 {
+                    break;
+                }
+                let Some(&p) = index.get(&parent) else { break };
+                level += usize::from(keep[p]);
+                if p < i {
+                    level += indent[p];
+                    break;
+                }
+                // Public trees can be out of order. Bound malformed cycles.
+                parent = self.nodes[p].parent;
             }
-            // Indent by kept ancestors, so a collapsed container leaves no gap.
-            let indent = self.kept_ancestors(i, &keep);
-            out.push_str(&"  ".repeat(indent));
-            out.push_str(&node.render(include_style));
-            out.push('\n');
+            let level = level.min(self.nodes.len());
+            indent.push(level);
+            if keep[i] {
+                for _ in 0..level {
+                    out.push_str("  ");
+                }
+                node.append_to(&mut out, include_style);
+                out.push('\n');
+            }
         }
         for w in &self.warnings {
-            out.push_str(&format!("warning: {w}\n"));
+            let _ = writeln!(out, "warning: {w}");
         }
         out
     }
 
-    fn kept(&self, prune: Prune) -> Vec<bool> {
+    fn kept(&self, prune: Prune, by_obj: &BTreeMap<u32, usize>) -> Vec<bool> {
         let mut keep = vec![matches!(prune, Prune::None); self.nodes.len()];
         if matches!(prune, Prune::None) {
             return keep;
         }
-        let index = |obj: u32| self.nodes.iter().position(|n| n.obj == obj);
+        let index = |obj: u32| by_obj.get(&obj).copied();
         // Keep visible, on-screen semantic nodes and every ancestor of one.
         for (i, node) in self.nodes.iter().enumerate() {
             if node.is_hidden() || self.is_offscreen(node) || !node.is_semantic() {
@@ -293,24 +336,8 @@ impl UiTree {
             || node.h <= 0
             || node.x >= self.hor_res
             || node.y >= self.ver_res
-            || node.x + node.w <= 0
-            || node.y + node.h <= 0
-    }
-
-    /// Kept ancestors of the node at `i`, which is its indent level.
-    fn kept_ancestors(&self, i: usize, keep: &[bool]) -> usize {
-        let mut n = 0;
-        let mut parent = self.nodes[i].parent;
-        while parent != 0 {
-            let Some(p) = self.nodes.iter().position(|x| x.obj == parent) else {
-                break;
-            };
-            if keep[p] {
-                n += 1;
-            }
-            parent = self.nodes[p].parent;
-        }
-        n
+            || node.x.saturating_add(node.w) <= 0
+            || node.y.saturating_add(node.h) <= 0
     }
 }
 
@@ -399,7 +426,6 @@ pub fn walk_ui(
                 ),
             });
         }
-        let children = node.children.clone();
         tree.nodes.push(node);
         if depth >= MAX_DEPTH {
             tree.warnings.push(Warning {
@@ -410,7 +436,14 @@ pub fn walk_ui(
             continue;
         }
         // Reversed so the pre-order walk visits children in LVGL order.
-        for child in children.iter().rev() {
+        for child in tree
+            .nodes
+            .last()
+            .expect("node just pushed")
+            .children
+            .iter()
+            .rev()
+        {
             match layouts
                 .require("_lv_obj_t")
                 .and_then(|o| o.u32(mem, *child, "parent"))
@@ -982,6 +1015,95 @@ pub(crate) mod synthetic {
 mod tests {
     use super::synthetic::*;
     use super::*;
+
+    #[test]
+    fn references_and_rendering_match_a_parent_walk() {
+        // Small ordered forests with missing parents, hidden nodes and collapsed chains.
+        for seed in 0..128u32 {
+            let mut t = UiTree::default();
+            let mut x = seed;
+            for i in 0..64u32 {
+                x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                let parent = if i == 0 { 0 } else { 1 + (x >> 8) % i };
+                if parent != 0 {
+                    t.nodes[parent as usize - 1].children.push(i + 1);
+                }
+                t.nodes.push(UiNode {
+                    obj: i + 1,
+                    reference: format!("e{}", i + 1),
+                    parent,
+                    class: "obj".into(),
+                    text: (x & 4 != 0).then(|| x.to_string()),
+                    flags: if x & 8 == 0 { FLAG_HIDDEN } else { 0 },
+                    ..Default::default()
+                });
+            }
+            if seed % 2 == 1 {
+                t.nodes.reverse();
+            }
+            for n in &t.nodes {
+                assert_eq!(t.node(&n.reference), Some(n));
+            }
+            for bad in [
+                "e0",
+                "e+1",
+                "e01",
+                "e65",
+                "e9999999999999999999999999999",
+                "",
+            ] {
+                assert!(t.node(bad).is_none());
+            }
+            for prune in [Prune::None, Prune::Semantic] {
+                let index = t
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (n.obj, i))
+                    .collect();
+                let keep = t.kept(prune, &index);
+                let mut expected = String::new();
+                for (i, n) in t.nodes.iter().enumerate() {
+                    if !keep[i] {
+                        continue;
+                    }
+                    let mut parent = n.parent;
+                    while let Some(p) = t.nodes.iter().position(|x| x.obj == parent) {
+                        if keep[p] {
+                            expected.push_str("  ");
+                        }
+                        parent = t.nodes[p].parent;
+                    }
+                    expected.push_str(&n.render(true));
+                    expected.push('\n');
+                }
+                assert_eq!(t.render(prune, true), expected, "seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn visible_rectangles_do_not_overflow_at_i32_edges() {
+        let t = UiTree {
+            hor_res: 240,
+            ver_res: 320,
+            ..Default::default()
+        };
+        for x in [i32::MIN, -1, 0, 1, 239, 240, i32::MAX] {
+            for w in [i32::MIN, -1, 0, 1, 240, i32::MAX] {
+                let n = UiNode {
+                    x,
+                    w,
+                    h: 1,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    t.is_offscreen(&n),
+                    w <= 0 || x >= 240 || i64::from(x) + i64::from(w) <= 0
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_ui_walk_prunes_semantically_and_numbers_refs_in_pre_order() {

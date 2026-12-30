@@ -1,6 +1,10 @@
 // The page: the one module that wires the React views (`view/`) to the Worker protocol
 // (`web/src/worker/worker.ts`), so every other module is testable without a DOM or a Worker.
 
+import { LoadKind } from "../worker/layout";
+import { LiveMic, type MicHost } from "./liveMic";
+import { cellReading, type CellReading } from "./panels/battery";
+import { boardConfig, STANDARD_IMAGE } from "./board";
 import { CommandClient, type CommandTransport } from "../api/client";
 import type { ClockArgs, CommandName, SerialChannel, WebCommands } from "../api/commands";
 import { defaultShell, type Shell } from "../api/argv";
@@ -24,7 +28,7 @@ import {
 import type { DownloadProgress } from "./download";
 import { EventLog, type HostEventIn } from "./events";
 import { buildIdOf, formatVirtualTime, headerModel, type HeaderModel, type LeaseOwner } from "./header";
-import { buildFieldsOf, FirmwareHistory, type HistoryBackend } from "./history";
+import { buildFieldsOf, carriesCardId, filesDigest, imageFiles, FirmwareHistory, type HistoryBackend } from "./history";
 import type { Locale } from "./i18n";
 import { isTextField, keyAction, widgetOwnsKey, type KeyAction } from "./keymap";
 import { deviceLayout, type DeviceLayout } from "./layout";
@@ -57,6 +61,8 @@ import { renderApp } from "./view/App";
 
 /** What the page needs from its host, so a test can supply all of it. */
 export interface PageDeps {
+  readonly bundledImage?: string;
+  readonly micHost?: () => MicHost | null;
   readonly mount: HTMLElement;
   readonly transport: CommandTransport;
   /**
@@ -143,6 +149,12 @@ export interface Highlight {
 }
 
 export interface PageModel {
+  readonly bundledImage: string;
+  readonly initialConfig: string;
+  readonly mic: LiveMic;
+  readonly cell: Store<CellReading | null>;
+  readonly cloud: Store<"unavailable" | "off" | "on" | "lost">;
+  readonly preview: Store<string | null>;
   readonly ctx: CardContext;
   readonly prefs: Store<Prefs>;
   readonly header: Store<HeaderModel>;
@@ -178,6 +190,8 @@ export interface PageModel {
 
 /** What the views' controls do. Each device and transport action is a registry command. */
 export interface PageActions {
+  readCell(): Promise<CellReading | null>;
+  cloudRelay(port: number | null): void;
   run(): void;
   pause(): void;
   step(): void;
@@ -252,6 +266,7 @@ export interface Page {
    * machine finishing its boot and is ignored; one with no token answers whatever is pending.
    */
   ready(token?: string): void;
+  restoreInstalled(): Promise<boolean>;
   /** A Worker-level error. One from a boot the page no longer waits on is ignored as stale. */
   workerError(message: string, token?: string): void;
   /** The Worker's byte counts of a file the boot `token` downloads; a stale boot's are ignored. */
@@ -275,6 +290,10 @@ export function createPage(deps: PageDeps): Page {
   const reader = new CommandClient(deps.transport);
   const ctx: CardContext = { client, reader, confirm: deps.confirm };
 
+  const mic = new LiveMic(deps.micHost ?? (() => null), (on) => deps.toWorker({ type: on ? "micStart" : "micEnd" }));
+  const cell = new Store<CellReading | null>(null);
+  const initialNetwork = globalThis.location?.origin === "http://127.0.0.1:4173" ? "off" : "unavailable";
+  const cloud = new Store<"unavailable" | "off" | "on" | "lost">(initialNetwork);
   const storage = safeStorage(deps.storage ?? (() => null));
   const search = deps.search ?? "";
   const prefs = new Store<Prefs>({
@@ -288,7 +307,19 @@ export function createPage(deps: PageDeps): Page {
   let nowPs = 0n;
   let lease: LeaseOwner = "ui";
   let running = false;
-  let image = DEMO_IMAGE;
+  const syncMic = () => {
+    const board = cell.get();
+    // In the device profile the PHY follows the awake MCU, even on battery.
+    mic.setAvailable(running && !!board?.rail && board.phyOn);
+  };
+  cell.subscribe(syncMic);
+  const setRunning = (value: boolean) => {
+    running = value;
+    syncMic();
+  };
+  const bundledImage = deps.bundledImage ?? DEMO_IMAGE;
+  const config = boardConfig(storage);
+  let image = bundledImage;
   /** Bumped by every load, so a call that outlived its machine cannot pace the next ({@link setPace}). */
   let machine = 0;
   let realtimeFor: number | null = null;
@@ -362,6 +393,18 @@ export function createPage(deps: PageDeps): Page {
     }
   };
 
+  // Live Wi-Fi pins the clock to real time. Revoke only this page's
+  // uplink before asking to pause, including during a firmware replacement.
+  const stopUplink = async () => {
+    deps.toWorker({ type: "cloudRelay", port: null });
+    cloud.set("off");
+    if (await client.tryCall("net_http", { op: "unbridge" }) === null) {
+      cloud.set("lost");
+      return false;
+    }
+    return true;
+  };
+
   /**
    * Re-paces the machine: the registry first, the Worker only if it accepted. `tryCall`, because a
    * refusal (an agent holds the lease) is a normal answer to a transport button. A machine is built
@@ -370,6 +413,9 @@ export function createPage(deps: PageDeps): Page {
    */
   const setPace = async (op: ClockArgs["op"], worker: PacingMode) => {
     const generation = machine;
+    if (op === "pause" && cloud.get() === "on") {
+      if (!await stopUplink() || machine !== generation) return;
+    }
     if (op === "resume" && realtimeFor !== generation) {
       if ((await client.tryCall("clock", { op: "set_mode", mode: "realtime" })) === null) {
         return;
@@ -383,7 +429,7 @@ export function createPage(deps: PageDeps): Page {
       // A load replaced the machine while this was in flight; its own `ready` paces it.
       return;
     }
-    running = worker.kind !== "Paused";
+    setRunning(worker.kind !== "Paused");
     started();
     if (running) {
       stop.set(null);
@@ -441,17 +487,21 @@ export function createPage(deps: PageDeps): Page {
    * post, so every later call reaches the new machine; a refused boot rejects.
    */
   const bootMachine = async (name: string, assets: LoadedImage["assets"] | null): Promise<void> => {
+    if (cloud.get() === "on" && !await stopUplink()) throw Error("Could not detach the live Wi-Fi bridge");
+    uiTree.setVisible(false);
+    setRunning(false);
     await client.tryCall("clock", { op: "pause" });
-    running = false;
     machine += 1;
     holds.clear();
+    cell.set(null);
+    cloud.set(initialNetwork);
     const token = `load-${machine}`;
     deps.toWorker({ type: "mode", mode: { kind: "Paused" } });
     const ports = deps.audioPorts?.() ?? null;
     deps.toWorker(
       {
         type: "boot",
-        config: JSON.stringify({ fw: name }),
+        config: config(name),
         // No assets is the bundled demo, which the Worker fetches by its `fw` name.
         ...(assets === null ? {} : { assets: assets.map((asset) => ({ kind: asset.kind, bytes: asset.bytes })) }),
         token,
@@ -481,12 +531,20 @@ export function createPage(deps: PageDeps): Page {
     return frame === null || rgba === null ? null : encodePng(rgba, frame.width, frame.height, scale);
   };
 
+  // Persist only a reference to an image already accepted by the history policy.
+  // No runtime flash, NFC payload or device backup is copied to localStorage.
+  const installedKey = "passportsim.board.installed";
+  const remember = (id: string) => {
+    if (bundledImage === STANDARD_IMAGE) storage.write(installedKey, id);
+  };
   const keepInHistory = (loaded: LoadedImage) => {
     const of = machine;
+    remember("");
     void history.record(loaded).then((id) => {
       if (id === null || of !== machine) {
         return;
       }
+      remember(id);
       thumbnailFor = { id, machine: of };
       void reader.tryCall("status", {}).then((output) => {
         if (output !== null && of === machine) {
@@ -512,14 +570,16 @@ export function createPage(deps: PageDeps): Page {
     {
       onImage: (loaded) => bootMachine(loaded.name, loaded.assets),
       onBooted: keepInHistory,
-      onDemo: () => {
+      onDemo: async () => {
         loader.begin({ kind: "demo" });
-        return bootMachine(DEMO_IMAGE, null);
+        await bootMachine(bundledImage, null);
+        remember("");
       },
       now: deps.now,
       ...(deps.playRelay === undefined ? {} : { playRelay: deps.playRelay }),
     },
-    DEMO_IMAGE,
+    bundledImage,
+    bundledImage !== STANDARD_IMAGE,
   );
   loader.begin({ kind: "demo" });
 
@@ -586,7 +646,14 @@ export function createPage(deps: PageDeps): Page {
     }
   });
 
-  const treeShown = () => prefs.get().mode === "advanced" && tabs.active === "ui-tree";
+  const treeShown = () => {
+    const image = loader.store.get();
+    return prefs.get().mode === "advanced" && tabs.active === "ui-tree" &&
+      image.elf && image.state !== "loading";
+  };
+  // The new image's ELF flag is published just after Worker.ready. Do not
+  // issue an eager read against the incoming machine with the previous flag.
+  loader.store.subscribe(() => uiTree.setVisible(treeShown()));
 
   const selectTab = (id: string) => {
     if (!tabs.select(id)) {
@@ -634,7 +701,7 @@ export function createPage(deps: PageDeps): Page {
     consoleVersion.bump();
   });
   const showStop = (parsed: MachineStop) => {
-    running = false;
+    setRunning(false);
     started();
     stop.set(parsed);
     if (parsed.vtPs !== null) {
@@ -646,6 +713,8 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const actions: PageActions = {
+    readCell: async () => cellReading((await deps.transport('{"cmd":"@battery"}')).ok),
+    cloudRelay: (port) => deps.toWorker({ type: "cloudRelay", port }),
     // Every control calls a registry command, so the UI journal equals an agent's. The Worker's
     // mode follows the accepted command rather than preceding it.
     run: () => {
@@ -761,6 +830,12 @@ export function createPage(deps: PageDeps): Page {
   };
 
   const model: PageModel = {
+    bundledImage,
+    initialConfig: config(bundledImage),
+    mic,
+    cell,
+    cloud,
+    preview: new Store(new URLSearchParams(search).get("install")),
     ctx,
     prefs,
     header,
@@ -819,6 +894,22 @@ export function createPage(deps: PageDeps): Page {
     display(state) {
       skin.update((current) => ({ ...current, display: state }));
     },
+    async restoreInstalled() {
+      const params = new URLSearchParams(search);
+      if (bundledImage !== STANDARD_IMAGE || params.has("install") || params.has("firmware")) return false;
+      const id = storage.read(installedKey);
+      if (!id) return false;
+      await history.ready();
+      const saved = await history.image(id);
+      if (machine !== 0 || loader.store.get().state !== "idle") return true;
+      if (!saved || filesDigest(imageFiles(saved)) !== id ||
+          saved.assets.some((asset) => asset.kind === LoadKind.MergedFlash && carriesCardId(asset.bytes))) {
+        remember("");
+        return false;
+      }
+      await loader.run(saved);
+      return true;
+    },
     ready(token) {
       if (booting !== null && token !== undefined && booting.token !== token) {
         // The replaced machine finishing its own boot.
@@ -860,6 +951,7 @@ export function createPage(deps: PageDeps): Page {
       if (booting !== null && token !== undefined && booting.token !== token) {
         return;
       }
+      setRunning(false);
       if (boot.get().starting) {
         boot.update((current) => ({ ...current, failure: message }));
       }

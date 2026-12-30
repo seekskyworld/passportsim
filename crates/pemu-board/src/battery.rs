@@ -289,7 +289,13 @@ impl Battery {
 
     /// The net current in milliamps: positive into the cell, negative out of it.
     pub fn net_ma(&self) -> i32 {
-        self.charge_ma() as i32 - self.load_ma() as i32
+        // The USB supply serves the board first. Only the remaining current
+        // reaches the cell, subject to CV taper and the termination latch.
+        let load = self.load_ma() as i32;
+        if !self.usb_5v {
+            return -load;
+        }
+        (self.cfg.charge_ma as i32 - load).min(self.charge_ma() as i32)
     }
 
     pub fn ocv_mv(&self) -> u32 {
@@ -306,6 +312,11 @@ impl Battery {
     /// Whether the terminal voltage is below the cutoff with no USB 5 V present (brownout).
     pub fn below_cutoff(&self) -> bool {
         !self.usb_5v && self.terminal_mv() < self.cfg.cutoff_mv
+    }
+
+    /// A firmware replacement restarts virtual time, not the physical cell.
+    pub fn restart_clock(&mut self) {
+        self.updated = VTime(0);
     }
 
     pub fn updated(&self) -> VTime {
@@ -340,6 +351,62 @@ impl Chip for Battery {
             let weights = self.weights;
             *self = Battery::new(cfg, Battery::DEFAULT_SOC_MILLI);
             self.weights = weights;
+        }
+    }
+}
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+
+    #[test]
+    fn charge_is_bounded_and_reflashing_does_not_change_the_cell() {
+        for initial in [0, 1, 1000, 49_999, 80_000, 99_999, 100_000, u32::MAX] {
+            let mut battery = Battery::new(BatteryConfig::default(), initial);
+            let mut seed = initial;
+            for _ in 0..512 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let usb = seed & 1 != 0;
+                battery.set_usb_5v(usb);
+                battery.set_rail_on(seed & 2 != 0);
+                let before = battery.soc_milli();
+                let current = battery.net_ma();
+                if !usb {
+                    assert!(current <= 0);
+                }
+                if !battery.rail_on() {
+                    assert!(current >= 0);
+                }
+                let t = VTime(battery.updated().0 + u64::from(seed) * 10_000);
+                battery.advance(t);
+                let after = battery.soc_milli();
+                assert!(after <= 100_000);
+                if current <= 0 {
+                    assert!(after <= before);
+                }
+                if current >= 0 {
+                    assert!(after >= before);
+                }
+                let cell = (
+                    battery.charge_ma_us,
+                    battery.terminal_mv(),
+                    battery.net_ma(),
+                    battery.charge_done(),
+                );
+                battery.advance(t);
+                battery.advance(VTime(0));
+                battery.restart_clock();
+                assert_eq!(battery.updated(), VTime(0));
+                assert_eq!(
+                    cell,
+                    (
+                        battery.charge_ma_us,
+                        battery.terminal_mv(),
+                        battery.net_ma(),
+                        battery.charge_done()
+                    )
+                );
+            }
         }
     }
 }

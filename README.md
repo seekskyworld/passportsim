@@ -23,6 +23,8 @@ Run unmodified ESP-IDF firmware in your browser or on your desktop.
 
 </div>
 
+This fork supports [loading plays and local firmware](docs/local-preview.md), microphone input and an optional network relay.
+
 ## What you can do
 
 - **Run firmware without a device.** Drop a build onto the page; the screen, buttons, sound and

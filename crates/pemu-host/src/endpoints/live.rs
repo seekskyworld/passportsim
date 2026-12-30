@@ -674,6 +674,9 @@ impl MachineApi for AgentLinked {
     fn io(&mut self) -> &mut pemu_core::hostio::HostIo {
         self.inner.io()
     }
+    fn board_rail_on(&self) -> Option<bool> {
+        self.inner.board_rail_on()
+    }
     fn now(&self) -> VTime {
         self.inner.now()
     }

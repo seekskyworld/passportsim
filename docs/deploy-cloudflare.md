@@ -36,10 +36,9 @@ The one piece of server code is the play box's relay. FoloToy's play site answer
 pages, so a browser on any other origin cannot read it. When a visitor types a play's link or
 number, the page asks its own origin for `/play-site/api/plays/id/<number>` and then
 `/play-site/api/download/...`, and the Worker script passes those two GETs on to
-`ai-passport.folotoy.cn` (`web/src/edge/playRelay.js`). It is an allowlist, not a proxy: the
-upstream host is fixed, any other path is a 404, no query, cookie or header of the visitor's
-request is passed on, a redirect is not followed, and a request another site's page makes is
-refused. It stores and logs nothing; like any server it sees the visitor's address and the play
+`ai-passport.folotoy.cn` (`web/src/edge/playRelay.js`). The Worker accepts only these paths.
+For a download it follows at most one HTTP 302 to `https://s.folotoy.cn/firmwares/sha256/<64 lowercase hex digits>.bin`.
+It rejects requests from other sites and forwards no visitor query, cookies or headers. It stores and logs nothing; like any server it sees the visitor's address and the play
 asked for, and FoloToy sees a request from Cloudflare. The page checks the firmware against the
 size and SHA-256 the play site states before it loads it.
 

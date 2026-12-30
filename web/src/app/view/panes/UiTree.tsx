@@ -25,6 +25,15 @@ export function UiTreePane() {
   const page = usePage();
   const t = useT();
   const view = useStore(page.uiTree.store);
+  const image = useStore(page.loader.store);
+  if (!image.elf) {
+    return (
+      <div data-ui-tree="" data-ui-no-elf="" role="note" className="space-y-2 text-sm">
+        <p>{t("ui.noElf")}</p>
+        <p className="text-xs text-muted-foreground">{t("elf.how")}</p>
+      </div>
+    );
+  }
   const hover = (ref: string | null) => {
     page.uiTree.hover(ref);
   };

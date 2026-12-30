@@ -163,9 +163,40 @@ describe("booting", () => {
       { format: { guestRate: 24_000, channels: 2, at: "160" } },
       { pcm: 240 },
     ]);
-    expect(captureSeen).toEqual([{ guestRate: 24_000 }]);
+    // A playback format change alone must not retune an idle microphone.
+    expect(captureSeen).toEqual([]);
     channel.port1.close();
     channel.port2.close();
+    capture.port1.close();
+    capture.port2.close();
+  });
+
+  test("starts capture on the RX clock even if the firmware never plays audio", async () => {
+    const core = new FakeCore();
+    core.load([{ durationPs: MS }, { durationPs: MS, stop: StopCode.Deadlock }]);
+    const scope = new TestScope();
+    startWorker(scope, (config) => {
+      const wasm = WasmCore.build(core, config);
+      const call = wasm.call.bind(wasm);
+      wasm.call = request => {
+        const result = call(request);
+        if (request !== '{"cmd":"@live"}') return result;
+        const mic_input = { enabled: true, rate: 16_000, slots: 2, accepted: 0 };
+        return JSON.stringify({ ...JSON.parse(result), mic_input });
+      };
+      return wasm;
+    });
+    const capture = new MessageChannel();
+    const seen: unknown[] = [];
+    capture.port2.onmessage = event => seen.push(event.data);
+    capture.port2.start();
+    scope.send({ type: "boot", config: "{}", capturePort: capture.port1 });
+    await settle();
+    scope.send({ type: "micStart" });
+    await settle();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(seen).toEqual([{ guestRate: 16_000 }]);
+    scope.send({ type: "micEnd" });
     capture.port1.close();
     capture.port2.close();
   });

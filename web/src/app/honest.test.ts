@@ -202,7 +202,7 @@ describe("a page whose machine is not up yet", () => {
     await settle();
     await settle();
     const boot = toWorker.slice(before).find((message) => (message as { type?: string }).type === "boot") as { token: string; config: string };
-    expect(boot.config).toBe(JSON.stringify({ fw: "official" }));
+    expect(JSON.parse(boot.config)).toEqual({ fw: "official", profile: "device", seed: expect.any(Number), board_session: true });
     expect(state(mount)).toBe("starting");
     expect(mount.querySelector("[data-glass-boot]")?.getAttribute("data-glass-boot")).toBe("starting");
     page.ready(boot.token);
@@ -307,7 +307,7 @@ describe("the device view", () => {
     // Fit on a 1440 x 900 window: larger than 140 % of 60 CSS millimetres.
     expect(parseFloat(body.style.width)).toBeGreaterThan(60 * CSS_PX_PER_MM * 1.4);
     expect(mount.querySelector("[data-zoom]")?.getAttribute("data-zoom")).toBe("fit");
-    expect(storage.map.size).toBe(0);
+    expect([...storage.map.keys()]).toEqual(["passportsim.board.seed"]);
     // The glass is the page's one canvas, inside the body; each button is on the body once.
     expect(body.querySelector(".skin-screen canvas")).toBe(page.canvas);
     for (const id of ["up", "ok", "down", "power"]) {
@@ -333,6 +333,6 @@ describe("the device view", () => {
     const old = mountPage({ storage, search: "?size=real" });
     await settle();
     expect(old.mount.querySelector("[data-zoom]")?.getAttribute("data-zoom")).toBe("fit");
-    expect(storage.map.size).toBe(0);
+    expect([...storage.map.keys()]).toEqual(["passportsim.board.seed"]);
   });
 });

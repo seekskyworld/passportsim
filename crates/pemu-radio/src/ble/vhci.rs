@@ -1,4 +1,4 @@
-//! The 7 VHCI handlers and the `btController` worker, as the BLE module's `ModuleHost`.
+//! The controller handlers and the `btController` worker, as the BLE module's `ModuleHost`.
 //!
 //! Each handler implements the observable contract of its IDF 5.5.3 `bt.c` function:
 //!
@@ -81,6 +81,7 @@ mod cfg_off {
     pub const CPU: u32 = 11;
     pub const MODE: u32 = 12;
     pub const MAX_ACT: u32 = 13;
+    pub const SLEEP_MODE: u32 = 14;
 }
 
 pub const RECENT_TX: usize = 16;
@@ -97,6 +98,42 @@ pub mod handler {
     pub const CHECK_SEND: u16 = 4;
     pub const SEND_PACKET: u16 = 5;
     pub const REGISTER_CB: u16 = 6;
+    pub const SLEEP_ENABLE: u16 = 7;
+    pub const SLEEP_DISABLE: u16 = 8;
+}
+
+/// The observable modem sleep policy. No physical current draw or oscillator timing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModemSleep {
+    #[default]
+    Unsupported,
+    Disabled,
+    Enabled,
+}
+
+// Optional final field. Older snapshots and images with no modem sleep keep their exact bytes.
+impl SnapValue for ModemSleep {
+    fn snap_write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Unsupported => {}
+            Self::Disabled => out.push(0xb0),
+            Self::Enabled => out.push(0xb1),
+        }
+    }
+
+    fn snap_read(r: &mut SnapReader<'_>) -> Result<Self, pemu_core::snap::SnapError> {
+        if r.is_empty() {
+            return Ok(Self::Unsupported);
+        }
+        match r.byte()? {
+            0xb0 => Ok(Self::Disabled),
+            0xb1 => Ok(Self::Enabled),
+            _ => Err(pemu_core::snap::SnapError::Malformed {
+                at: "hle.machine",
+                reason: "unknown BLE modem sleep policy",
+            }),
+        }
+    }
 }
 
 /// The BLE module's runtime state, kept as bytes in the `hle.machine` section.
@@ -130,6 +167,7 @@ pub struct BleState {
     /// Guest-heap blocks the replaced controller blob would have held.
     pub ledger: Ledger,
     pub external: External,
+    pub modem_sleep: ModemSleep,
 }
 
 /// The external HCI bridge. While attached, the guest's packets go to [`External::outbound`] for
@@ -214,6 +252,7 @@ snap_struct!(BleState {
     capture,
     ledger,
     external,
+    modem_sleep,
 });
 
 impl BleState {
@@ -257,6 +296,8 @@ fn handler_name(kind: HandlerKind) -> Option<&'static str> {
         handler::CHECK_SEND => "ble.check_send_available",
         handler::SEND_PACKET => "ble.send_packet",
         handler::REGISTER_CB => "ble.register_callback",
+        handler::SLEEP_ENABLE => "ble.sleep_enable",
+        handler::SLEEP_DISABLE => "ble.sleep_disable",
         _ if kind == worker_handler(MagicKind::BtWorker) => "ble.worker",
         _ => return None,
     })
@@ -503,7 +544,7 @@ impl BleHost {
                 if cfg == 0 {
                     return ret(ESP_ERR_INVALID_ARG);
                 }
-                let mut raw = [0u8; 14];
+                let mut raw = [0u8; 15];
                 if g.read(cfg, &mut raw).is_err() {
                     return hle_common::fault("ble", "esp_bt_controller_config_t", cfg);
                 }
@@ -528,6 +569,11 @@ impl BleHost {
                 {
                     return hle_common::fault("ble", "esp_bt_controller_config_t", cfg);
                 }
+                st.modem_sleep = if at(cfg_off::SLEEP_MODE) == 1 {
+                    ModemSleep::Disabled
+                } else {
+                    ModemSleep::Unsupported
+                };
                 words[w::CFG] = cfg;
                 words[w::STACK] = stack;
                 words[w::PRIO] = prio;
@@ -765,6 +811,9 @@ impl BleHost {
                     return call;
                 }
                 st.phy_logged = true;
+                if st.modem_sleep == ModemSleep::Disabled {
+                    st.modem_sleep = ModemSleep::Enabled;
+                }
                 match self.set_status(g, STATUS_ENABLED) {
                     Ok(()) => ret(ESP_OK),
                     Err(fail) => fail,
@@ -842,6 +891,9 @@ impl BleHost {
                     Ok(STATUS_ENABLED) => {}
                     Ok(_) => return ret(ESP_ERR_INVALID_STATE),
                     Err(fail) => return fail,
+                }
+                if st.modem_sleep == ModemSleep::Enabled {
+                    st.modem_sleep = ModemSleep::Disabled;
                 }
                 self.disable_rest(st, words, g)
             }
@@ -958,6 +1010,20 @@ impl BleHost {
         };
         match kind {
             handler::CHECK_SEND => ret(u32::from(status == STATUS_ENABLED)),
+            handler::SLEEP_ENABLE | handler::SLEEP_DISABLE => {
+                if status != STATUS_ENABLED {
+                    return ret(ESP_ERR_INVALID_STATE);
+                }
+                if st.modem_sleep == ModemSleep::Unsupported {
+                    return ret(ESP_ERR_NOT_SUPPORTED);
+                }
+                st.modem_sleep = if kind == handler::SLEEP_ENABLE {
+                    ModemSleep::Enabled
+                } else {
+                    ModemSleep::Disabled
+                };
+                ret(ESP_OK)
+            }
             handler::REGISTER_CB if status != STATUS_ENABLED => ret(ESP_FAIL),
             _ => {
                 let cb = g.reg(pemu_hle::guest_call::A0);
@@ -1108,6 +1174,8 @@ impl BleHost {
             "ble.worker" => self.worker(&mut st, &mut words, &resume, g.now().as_us()),
             "ble.disable" => self.disable(&mut st, &mut words, g),
             "ble.check_send_available" => self.immediate(handler::CHECK_SEND, &mut st, g),
+            "ble.sleep_enable" => self.immediate(handler::SLEEP_ENABLE, &mut st, g),
+            "ble.sleep_disable" => self.immediate(handler::SLEEP_DISABLE, &mut st, g),
             "ble.register_callback" => self.immediate(handler::REGISTER_CB, &mut st, g),
             other => HleAction::Fail(HleError::new(
                 HleErrorKind::Handler,
@@ -1257,6 +1325,18 @@ impl ModuleHost for BleHost {
                 ..
             } = &mut st;
             let mut entropy = |b: &mut [u8]| g.draw_entropy(RngStream::RADIO_BLE, b);
+            // Device-mode execution can cross a radio deadline by a few
+            // microseconds. Air identifies callbacks by their armed instant.
+            // Deliver at that instant, never consuming a later replacement.
+            let deadline = match tag {
+                air::TIMER_ADVERTISING => air.adv_timer_us,
+                air::TIMER_CONNECTION => air.conn_timer_us,
+                air::TIMER_CENTRAL => air.central_timer_us,
+                _ => None,
+            };
+            let Some(now) = deadline.filter(|&at| at <= now) else {
+                return Vec::new();
+            };
             let out = match tag {
                 air::TIMER_ADVERTISING => {
                     air.on_advertising_timer(controller, central, public, now, &mut entropy)
@@ -2155,6 +2235,36 @@ mod tests {
     }
 
     #[test]
+    fn modem_sleep_requires_mode_one_and_an_enabled_controller() {
+        let mut h = host();
+        let mut g = Guest::default();
+        let mut st = Vec::new();
+        let on = HandlerKind(handler::SLEEP_ENABLE);
+        assert_eq!(h.enter(&mut st, on, &mut g).1, ret(ESP_ERR_INVALID_STATE));
+        g.write(STATUS, &STATUS_ENABLED.to_le_bytes()).unwrap();
+        assert_eq!(h.enter(&mut st, on, &mut g).1, ret(ESP_ERR_NOT_SUPPORTED));
+        st = BleState {
+            modem_sleep: ModemSleep::Disabled,
+            ..Default::default()
+        }
+        .encode();
+        assert_eq!(h.enter(&mut st, on, &mut g).1, ret(ESP_OK));
+        assert_eq!(
+            BleState::decode(&st).unwrap().modem_sleep,
+            ModemSleep::Enabled
+        );
+        assert_eq!(
+            h.enter(&mut st, HandlerKind(handler::SLEEP_DISABLE), &mut g)
+                .1,
+            ret(ESP_OK)
+        );
+        assert_eq!(
+            BleState::decode(&st).unwrap().modem_sleep,
+            ModemSleep::Disabled
+        );
+    }
+
+    #[test]
     fn enable_prints_the_phy_line_once_per_boot_and_the_vhci_follows_the_status() {
         let mut h = host();
         let mut g = Guest::default();
@@ -2344,6 +2454,53 @@ mod tests {
         assert!(
             scratch.len() > usize::from(pemu_hle::guest_call::GuardProfile::default().max_scratch)
         );
+    }
+
+    #[test]
+    fn late_advertising_callback_rearms_without_consuming_the_next_event() {
+        for delay in [0, 1, 2, 7, 100, 1_000, 40_000, 1_000_000, u32::MAX as u64] {
+            for sleep in [
+                ModemSleep::Unsupported,
+                ModemSleep::Disabled,
+                ModemSleep::Enabled,
+            ] {
+                let now = 100 + delay;
+                let mut h = host();
+                let mut g = Guest {
+                    now: VTime::from_us(now),
+                    ..Default::default()
+                };
+                let mut radio = BleState::default();
+                radio.controller.advertising.enabled = true;
+                radio.modem_sleep = sleep;
+                radio.air.adv_timer_us = Some(100);
+                let mut bytes = radio.encode();
+                h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
+                let after = BleState::decode(&bytes).unwrap();
+                assert_eq!(after.air.adv_events, 1);
+                assert_eq!(after.modem_sleep, sleep);
+                // A long stall can leave more than one event due. The clock
+                // advances from the scheduled instant, not the arrival time.
+                let next = after.air.adv_timer_us.unwrap();
+                assert!(next > 100);
+                if delay <= 1 {
+                    assert!(next > now);
+                }
+                if delay == u32::MAX as u64 {
+                    assert!(next < now);
+                }
+                // The scheduler clamps overdue deadlines to the present.
+                assert_eq!(g.sched.next_time(), Some(VTime::from_us(next.max(now))));
+                h.on_timer(&mut bytes, air::TIMER_ADVERTISING, &mut g);
+                let second = BleState::decode(&bytes).unwrap();
+                if next > now {
+                    assert_eq!(second, after);
+                } else {
+                    assert_eq!(second.air.adv_events, 2);
+                    assert!(second.air.adv_timer_us.unwrap() > next);
+                }
+            }
+        }
     }
 
     #[test]

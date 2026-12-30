@@ -62,7 +62,7 @@ export class MicCapture {
   private chunks = 0;
   private samples = 0n;
   private droppedFrames = 0n;
-  private readonly channels: number;
+  private channels: number;
   private readonly partial = new Int16Array(CHUNK_FRAMES);
   private partialFill = 0;
 
@@ -73,6 +73,13 @@ export class MicCapture {
   ) {
     this.channels = options.channels === 2 ? 2 : 1;
     this.seq = options.firstSeq ?? 0n;
+  }
+
+  setChannels(slots: number): void {
+    const channels = slots === 2 ? 2 : 1;
+    if (channels === this.channels) return;
+    this.flush();
+    this.channels = channels;
   }
 
   /** Moves new frames into the chunk being filled and journals every full chunk; returns frames journaled. */

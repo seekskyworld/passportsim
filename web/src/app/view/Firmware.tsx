@@ -12,7 +12,7 @@ import {
   RotateCcwIcon,
   UploadIcon,
 } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { cn } from "../../ui/lib/utils";
@@ -20,10 +20,12 @@ import { Spinner } from "../../ui/spinner";
 import { downloadText } from "../download";
 import { dropFromFiles } from "../drop";
 import type { Translate } from "../i18n";
-import { DEMO_IMAGE, FLASH_SIZE_BYTES, humanSize } from "../load";
+import { STANDARD_IMAGE } from "../board";
+import { FLASH_SIZE_BYTES, humanSize } from "../load";
 import { runsNothing, type LoaderMessage } from "../loader";
 import { PLAY_FORMAT, PLAY_HOST, playPageUrl, type PlayFault, type PlayRefFault } from "../play";
 import { INPUT_INNER, INPUT_SHELL } from "./controls";
+import { MicButton } from "./MicButton";
 import { HistoryDialog } from "./History";
 import { usePage, useStore, useT } from "./hooks";
 import { ElfHint } from "./notices";
@@ -146,6 +148,16 @@ function PlayForm(props: { readonly compact: boolean; readonly disabled: boolean
         </Button>
       </div>
       <p className="text-muted-foreground text-xs leading-relaxed">{t("play.hint", { host: PLAY_HOST })}</p>
+      <Button
+        className="self-start"
+        data-action="preview"
+        onClick={() => page.preview.set(input.current?.value.trim() || "846")}
+        size="xs"
+        type="button"
+        variant="ghost"
+      >
+        {t("preview.open")}
+      </Button>
     </form>
   );
 }
@@ -171,16 +183,16 @@ function PlayPageLink(props: { readonly message: LoaderMessage | null }) {
   );
 }
 
-/**
- * The page's one sentence about where things go: nowhere. The deployment's only server code is the
- * play box's relay (`edge/playRelay.js`), which is sent a play's number and nothing of the page's.
- */
+/** The storage notice follows the bundled board and optional cloud relay. */
 export function StaysHere(props: { readonly className?: string }) {
+  const page = usePage();
+  const cloud = useStore(page.cloud);
   const t = useT();
   return (
     <p className={cn("flex items-start gap-1.5 text-muted-foreground text-xs leading-relaxed", props.className)} data-stays-here="">
       <MonitorSmartphoneIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-      <span>{t("firmware.staysHere")}</span>
+      <span>{page.bundledImage === STANDARD_IMAGE && cloud === "unavailable"
+        ? t("board.history") : t("firmware.staysHere")}</span>
     </p>
   );
 }
@@ -223,6 +235,48 @@ function ShotNotice() {
   );
 }
 
+function BoardStatus() {
+  const page = usePage();
+  const t = useT();
+  const cell = useStore(page.cell);
+  const generation = useStore(page.generation);
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const reading = await page.actions.readCell().catch(() => null);
+      if (disposed || generation !== page.generation.get()) return;
+      page.cell.set(reading);
+      if (reading) {
+        page.usb.observe({ cable: reading.usb, rail: reading.rail && reading.phyOn, clientOpen: reading.clientOpen });
+      }
+      timer = setTimeout(poll, 500);
+    }
+    if (generation > 0) void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [page, generation]);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-board="standard">
+      <span className="font-medium">{t("board.standard")}{cell && ` / ${cell.capacityMah} mAh`}</span>
+      {cell && (
+        <output data-live-cell="" data-rail={cell.rail} data-usb={cell.usb} data-current={cell.currentMa} data-capacity={cell.capacityMah} data-soc={cell.socMilli}
+          className="tabular-nums">
+          {t("battery.live", {
+            soc: (cell.socMilli / 1000).toFixed(3), mv: cell.mv,
+            current: cell.currentMa > 0 ? "+" + cell.currentMa : String(cell.currentMa),
+            supply: cell.usb ? "USB" : t("battery.source"),
+            rail: t(cell.rail ? "battery.on" : "battery.off"),
+          })}
+        </output>
+      )}
+      <MicButton />
+    </div>
+  );
+}
+
 export function Firmware() {
   const page = usePage();
   const t = useT();
@@ -245,10 +299,11 @@ export function Firmware() {
   const failed = loader.state === "refused" || loader.state === "error";
   const empty = runsNothing(loader);
   const loading = loader.state === "loading";
-  const onDemo = loader.image === DEMO_IMAGE;
+  const onDemo = loader.image === page.bundledImage;
+  const standard = page.bundledImage === STANDARD_IMAGE;
   const text = loaderText(t, loader.message);
   const simple = mode === "simple";
-  const noElf = !loader.elf && !loading;
+  const noElf = !loader.elf && !loading && !(standard && onDemo);
 
   const inputs = (
     <>
@@ -315,7 +370,7 @@ export function Firmware() {
       variant="ghost"
     >
       <RotateCcwIcon aria-hidden="true" />
-      {t("firmware.backToDemo")}
+      {t(standard ? "board.restore" : "firmware.backToDemo")}
     </Button>
   );
   const message = (
@@ -330,6 +385,12 @@ export function Firmware() {
     >
       {text}
     </p>
+  );
+  const setup = !empty && (
+    <>
+      <BoardStatus />
+      {standard && onDemo && <p className="text-xs text-muted-foreground">{t("board.stock")}</p>}
+    </>
   );
   const root = {
     "aria-label": t("firmware.title"),
@@ -352,6 +413,7 @@ export function Firmware() {
           <HistoryDialog size="sm" />
         </div>
         <PlayForm compact disabled={loading} />
+        {setup}
         {message}
         <PlayPageLink message={loader.message} />
         {noElf ? <ElfHint /> : null}
@@ -390,11 +452,12 @@ export function Firmware() {
       </div>
       <StaysHere className="-mt-2" />
       <PlayForm compact={false} disabled={loading} />
+      {setup}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-muted-foreground text-xs uppercase tracking-wide">{t("firmware.current")}</span>
           <span className={cn("min-w-24 flex-1 truncate text-sm", empty ? "text-muted-foreground" : "font-medium")} title={loader.image}>
-            {empty ? t("firmware.none") : onDemo ? t("status.demo") : loader.image}
+            {empty ? t("firmware.none") : onDemo ? t(standard ? "board.stock" : "status.demo") : loader.image}
           </span>
           {loading || (boot.starting && boot.failure === null && !empty) ? <Spinner aria-label={t("firmware.loading")} className="size-4 text-muted-foreground" /> : null}
           {backToDemo}

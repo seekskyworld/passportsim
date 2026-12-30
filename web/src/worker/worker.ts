@@ -2,6 +2,7 @@
 // posts back what the UI needs. The decisions live in `session.ts`, `pacing.ts`, `ring.ts`,
 // `renderer.ts` and `playback.ts`, which have no `self` and are tested directly.
 
+import { uplink } from "../hostNetwork";
 import type { PcmPump } from "../audio/playback";
 import {
   PortSource,
@@ -14,6 +15,7 @@ import {
 } from "../audio/transport";
 import type { CaptureSource } from "../audio/capture";
 import type { AudioTraceEntry } from "../audio/trace";
+import type { MicInput } from "./session";
 import type { CaptureCounters, PlaybackCounters } from "../audio/worklet";
 import { openDisplay, type Display } from "../gl/display";
 import type { DisplayState } from "../gl/sink";
@@ -104,6 +106,7 @@ export type ToWorker =
   /** `detach` lets a pause end the live microphone first; without it such a pause is refused with `E_LEASE`. */
   | { readonly type: "mode"; readonly mode: PacingMode; readonly detach?: boolean }
   /** The live microphone connected: capture is journaled and pacing is pinned to `Wall { rate: 1 }`. */
+  | { readonly type: "cloudRelay"; readonly port: number | null }
   | { readonly type: "micStart" }
   | { readonly type: "micEnd" }
   | { readonly type: "button"; readonly id: ButtonId; readonly down: boolean }
@@ -161,6 +164,7 @@ export type FromWorker =
       readonly turn?: "wait-async" | "message-channel";
       readonly audio?: AudioStatsMessage;
     }
+  | { readonly type: "cloudLost" }
   | { readonly type: "stopped"; readonly stop: number; readonly json: string | null }
   | { readonly type: "call"; readonly id: number; readonly ok?: string; readonly err?: string }
   /** The exported journal as JSON (`"null"` with no machine), or `err`, a refusal's `ApiError` body. */
@@ -209,6 +213,7 @@ export interface AudioStatsMessage {
   readonly playback: PlaybackCounters | null;
   readonly capture: CaptureCounters | null;
   readonly micChunks: number;
+  readonly micInput: MicInput | null;
 }
 
 /**
@@ -289,6 +294,7 @@ export function startWorker(
    * the machine, and the next machine's Wi-Fi bridge uses the same carrier.
    */
   let daemonPort: number | null = null;
+  let cloudPort: number | null = null;
   let relay: RelayClient | null = null;
   /** The carrier's position in the machine's outbound window; `null` before its first look. */
   let relayCursor: string | null = null;
@@ -302,6 +308,8 @@ export function startWorker(
   let playbackCounters: PlaybackCounters | null = null;
   let audioTrace = false;
   let captureCounters: CaptureCounters | null = null;
+  let micInput: MicInput | null = null;
+  let nextMicPoll = 0;
   let loop: LoopRecorder | null = null;
   /** The stall the pump reported in the open iteration, posted with its window at its end. */
   let pendingStall: { fromMs: number; stallMs: number } | null = null;
@@ -326,7 +334,15 @@ export function startWorker(
    * change into the transport ahead of its samples.
    */
   const publishFormats = () => {
-    const rate = session?.noteCaptureRate(audioPump?.currentRate ?? null) ?? null;
+    if (!session?.microphone) return;
+    const now = performance.now();
+    if (now < nextMicPoll) return;
+    nextMicPoll = now + 40;
+    micInput = session.micInput();
+    // Only older cores require the playback clock fallback.
+    if (micInput && (!micInput.enabled || !micInput.rate || ![1, 2].includes(micInput.slots))) return;
+    if (micInput) session.microphone.setChannels(micInput.slots);
+    const rate = session.noteCaptureRate(micInput?.rate ?? audioPump?.currentRate ?? null);
     if (rate !== null) {
       captureControl?.postMessage({ guestRate: rate });
     }
@@ -400,6 +416,7 @@ export function startWorker(
       playback: playbackCounters,
       capture: captureCounters,
       micChunks: session?.microphone?.stats().chunks ?? 0,
+      micInput: session?.microphone ? micInput : null,
     };
   };
 
@@ -410,7 +427,8 @@ export function startWorker(
    * {@link RELAY_IDLE_POLL_MS}.
    */
   const pumpRelay = () => {
-    if (!session || daemonPort === null) {
+    const relayPort = cloudPort ?? daemonPort;
+    if (!session || relayPort === null) {
       return;
     }
     const hostMs = performance.now();
@@ -435,7 +453,8 @@ export function startWorker(
       });
       return;
     }
-    if (!bridge.attached) {
+    const cloudRoute = bridge.routes.length === 1 && bridge.routes[0]?.port === uplink.port && bridge.routes[0].hostPort === uplink.host_port;
+    if (!bridge.attached || (cloudPort !== null && !cloudRoute)) {
       if (relay) {
         relay.close();
         relay = null;
@@ -448,9 +467,20 @@ export function startWorker(
       // The first look: packets already in the window predate this carrier and belong to no server,
       // so the cursor starts at the window's end (`relay_wisp::tick`).
       relay = new RelayClient({
-        port: daemonPort,
+        port: relayPort,
         routes: bridge.routes,
-        onError: (reason) => post({ type: "error", message: `the Wi-Fi relay ended: ${reason}` }),
+        onError: (reason) => {
+          if (cloudPort === null) {
+            post({ type: "error", message: `the Wi-Fi relay ended: ${reason}` });
+            return;
+          }
+          relay?.close();
+          relay = null;
+          relayCursor = null;
+          cloudPort = null;
+          session?.noteLiveBridge(false);
+          post({ type: "cloudLost" });
+        },
       });
       relay.connect();
       relayCursor = bridge.cursor;
@@ -466,6 +496,7 @@ export function startWorker(
   const teardown = () => {
     attach?.close();
     attach = null;
+    cloudPort = null;
     relay?.close();
     relay = null;
     relayCursor = null;
@@ -746,12 +777,25 @@ export function startWorker(
             pumpLoop();
             break;
           }
+          case "cloudRelay": {
+            relay?.close();
+            relay = null;
+            relayCursor = null;
+            relayPolledMs = Number.NEGATIVE_INFINITY;
+            session?.noteLiveBridge(false);
+            cloudPort = message.port;
+            break;
+          }
           case "micStart":
             if (!session || !captureSource) {
               post({ type: "error", message: "micStart needs a booted machine with a capture port" });
               break;
             }
+            captureCounters = null;
+            nextMicPoll = 0;
+            micInput = null;
             session.startMicrophone(captureSource);
+            publishFormats();
             pumpLoop();
             break;
           case "micEnd":
@@ -892,8 +936,11 @@ export async function loadBundledCore(
   firmwareUrl: (fw: string) => string | null = () => null,
   extra: readonly CoreAsset[] = [],
   onDownload: DownloadListener = () => {},
+  instantiate = instantiateCore,
 ): Promise<EmulatorCore> {
-  const module = await instantiateCore(url, onDownload);
+  // The browser's dedicated worker keeps the same WASM instance across
+  // firmware changes. Each guest is still disposed by teardown before boot.
+  const module = await instantiate(url, onDownload);
   const assets: CoreAsset[] = [];
   // A page that loaded an image sends its own assets; `fw` is then only the name it shows.
   const firmware = image ?? (extra.length > 0 ? null : await fetchFirmware(config, firmwareUrl, onDownload));
@@ -979,6 +1026,9 @@ export function bundledCoreUrl(workerScriptUrl: string): string {
 // Starts the Worker only when this module is the Worker's entry; a test imports it without side effects.
 const scope = globalThis as unknown as Partial<WorkerScope> & { importScripts?: unknown };
 if (typeof scope.postMessage === "function" && "onmessage" in scope) {
+  let board: WebAssembly.WebAssemblyInstantiatedSource | undefined;
+  const reuseBoard = async (url: string, report: DownloadListener) =>
+    (board ??= await instantiateCore(url, report));
   startWorker(scope as WorkerScope, (config, image, assets, onDownload) =>
     loadBundledCore(
       bundledCoreUrl(import.meta.url),
@@ -987,6 +1037,7 @@ if (typeof scope.postMessage === "function" && "onmessage" in scope) {
       (fw) => bundledFirmwareUrl(fw, import.meta.url),
       assets,
       onDownload,
+      reuseBoard,
     ),
   );
 }

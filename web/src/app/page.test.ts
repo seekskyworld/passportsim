@@ -442,11 +442,11 @@ describe("the Wi-Fi card", () => {
   test("the live-bridge warning is a note, not the error slot a later call would clear", async () => {
     const app = mountPage();
     const card = query(app.mount, '[data-card="wifi"]');
-    expect(card.textContent).toContain("live, not replayable");
+    expect(card.textContent).toContain("Live traffic cannot be replayed");
     // A successful action clears the error slot; the warning has to survive it.
     buttonNamed(card, "Save pcap").click();
     await settle();
-    expect(card.textContent).toContain("live, not replayable");
+    expect(card.textContent).toContain("Live traffic cannot be replayed");
   });
 });
 
@@ -590,6 +590,21 @@ describe("the UI tree tab", () => {
     };
   };
   const frame = (app: Harness) => app.page.events([{ kind: EventKind.Frame, vtPs: 0n, arg: 1n }]);
+
+  test("a missing ELF suppresses reads until a matching image is ready", async () => {
+    const app = mountPage(reply);
+    const image = app.page.loader.store;
+    image.update(current => ({ ...current, elf: false }));
+    fire(query(app.mount, "#tab-ui-tree"), "click");
+    frame(app);
+    await settle();
+    expect(app.calls("ui")).toEqual([]);
+    expect(query(app.mount, "[data-ui-no-elf]").textContent).toContain("ELF");
+    image.update(current => ({ ...current, elf: true }));
+    await settle();
+    expect(app.calls("ui")).toHaveLength(1);
+    expect(app.mount.querySelector("[data-ui-no-elf]")).toBeNull();
+  });
 
   test("it reads nothing while hidden, reads on opening, and follows frames with ui --diff", async () => {
     const timers: Array<() => void> = [];
@@ -838,7 +853,7 @@ describe("the image loader", () => {
     expect(app.toWorker[0]).toEqual({ type: "mode", mode: { kind: "Paused" } });
     const boot = app.toWorker[1] as { type: string; config: string; assets: { kind: number }[] };
     expect(boot.type).toBe("boot");
-    expect(JSON.parse(boot.config)).toEqual({ fw: "pk" });
+    expect(JSON.parse(boot.config)).toEqual({ fw: "pk", profile: "device", seed: expect.any(Number), board_session: true });
     expect(boot.assets.map((asset) => asset.kind)).toEqual([1, 2]);
     expect(headerImage(app.mount)).toBe("pk");
   });

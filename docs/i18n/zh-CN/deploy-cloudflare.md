@@ -23,7 +23,7 @@ Workers 的响应带有 `ETag` 和 `Cache-Control: public, max-age=0, must-reval
 
 页面的每个文件都是静态资源，提供它们不运行任何代码。访问者的一切操作都在自己的浏览器中进行。拖入的固件在本地读取并交给页面的 Web Worker(页面提到的“Worker”是这个浏览器线程，不是 Cloudflare Worker)，快照保存在页面内存中，固件历史保存在浏览器为该站点提供的 IndexedDB 中。`web/tests/local.spec.ts` 会在出现任何不是对页面自身源的 GET 请求时失败。
 
-唯一的服务端代码是玩法输入框的中转。FoloToy 的玩法站点只应答它自己的页面，其他源上的浏览器读取不到它。访问者填入玩法链接或编号后，页面向自己的源请求 `/play-site/api/plays/id/<编号>`，再请求 `/play-site/api/download/...`，Worker 脚本把这两个 GET 转给 `ai-passport.folotoy.cn` (`web/src/edge/playRelay.js`)。它是白名单而不是代理：上游主机固定，其他路径一律 404，访问者请求中的查询串、cookie 和请求头都不会转发，不跟随重定向，其他站点的页面发来的请求会被拒绝。它不保存也不记录任何数据；和任何服务器一样，它能看到访问者的地址和所请求的玩法，而 FoloToy 看到的是来自 Cloudflare 的请求。页面会先按玩法站点声明的大小和 SHA-256 校验固件，然后才加载。
+唯一的服务端代码是玩法输入框的中转。FoloToy 的玩法站点只应答它自己的页面，其他源上的浏览器读取不到它。访问者填入玩法链接或编号后，页面向自己的源请求 `/play-site/api/plays/id/<编号>`，再请求 `/play-site/api/download/...`，Worker 脚本把这两个 GET 转给 `ai-passport.folotoy.cn` (`web/src/edge/playRelay.js`)。其他路径一律返回 404。固件下载仅允许一次 HTTP 302 跳转到 `https://s.folotoy.cn/firmwares/sha256/<64 位小写十六进制摘要>.bin`。中转拒绝其他站点页面的请求，不转发访问者的查询串、cookie 或请求头。它不保存也不记录任何数据；和任何服务器一样，它能看到访问者的地址和所请求的玩法，而 FoloToy 看到的是来自 Cloudflare 的请求。页面会先按玩法站点声明的大小和 SHA-256 校验固件，然后才加载。
 
 经过中转的请求会运行 Worker 脚本，因此计入 Workers 的请求限额(见“限制”)；对页面文件的请求不计入。`passportsim serve` 和普通静态服务器没有中转：此时玩法输入框会说明这一点，并给出玩法页面的链接供手动下载。`just run` 提供的页面带有同样的中转，用于开发。
 

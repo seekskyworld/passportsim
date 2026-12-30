@@ -165,6 +165,37 @@ describe("relay", () => {
     expect(await response.json()).toEqual({ detail: "the play site has no such play or firmware" });
   });
 
+  test("downloads follow one exact FoloToy firmware redirect with no visitor headers", async () => {
+    const path = "/play-site/api/download/official/sample-firmware";
+    const cdn = "https://s.folotoy.cn/firmwares/sha256/" + "a".repeat(64) + ".bin";
+    const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+    let first = true;
+    const site = upstream(() => {
+      if (!first) return new Response("image");
+      first = false;
+      return redirect(cdn);
+    });
+    const reply = await relay(get(path, { cookie: "private" }), site.fetchUpstream);
+    expect(await reply!.text()).toBe("image");
+    expect(site.asked).toHaveLength(2);
+    expect(site.asked[1]).toEqual({ url: cdn, init: {
+      method: "GET", redirect: "manual", headers: { accept: "application/json, application/octet-stream" },
+    } });
+    const loop = upstream(() => redirect(cdn));
+    expect((await relay(get(path), loop.fetchUpstream))!.status).toBe(502);
+    expect(loop.asked).toHaveLength(2);
+    for (const location of [
+      cdn, cdn + "?q=1", cdn + "#fragment", cdn.replace("https:", "http:"),
+      cdn.replace(".cn/", ".cn.example.org/"), cdn.replace("sha256/", "sha256/../"),
+      cdn.replace("aaaa", "aaa"), cdn.replace("aaaa", "aaaaa"), cdn.replace(".bin", ".elf"),
+    ]) {
+      const refused = upstream(() => redirect(location));
+      const request = get(location === cdn ? "/play-site/api/plays/id/123" : path);
+      expect((await relay(request, refused.fetchUpstream))!.status).toBe(502);
+      expect(refused.asked).toHaveLength(1);
+    }
+  });
+
   test("an error, a redirect and an unreachable play site are each a 502 that says which", async () => {
     const failing = (await relay(get("/play-site/api/plays/id/1"), upstream(() => new Response("busy", { status: 503 })).fetchUpstream)) as Response;
     expect([failing.status, await failing.json()]).toEqual([502, { detail: "ai-passport.folotoy.cn answered HTTP 503" }]);

@@ -143,6 +143,15 @@ impl Machine {
         }
     }
 
+    /// The microphone has its own RX clock and slot count, independent of
+    /// speaker playback. Only an open codec and running RX accept live input.
+    pub fn microphone_input(&self) -> (u32, u8, bool, u64) {
+        let rx = &self.soc.devices.i2s0;
+        let fmt = rx.format(Dir::Rx);
+        let enabled = self.mic_path().open && rx.running(Dir::Rx);
+        (fmt.fs_hz, fmt.slots, enabled, self.io.audio_in.head())
+    }
+
     /// I2S periods refused for a sample width other than 16 bits.
     pub fn pcm_width_faults(&self) -> u64 {
         self.pcm_width_faults
@@ -521,12 +530,16 @@ mod machine_tests {
     fn mic_audio_is_dropped_while_rx_or_the_codec_capture_path_is_not_running() {
         let mut m = machine();
         codec_capture(&mut m, false);
+        assert!(!m.microphone_input().2);
         mic(&mut m, 0, vec![1; 480]);
         let ring = &m.io.audio_in;
         assert_eq!((ring.head(), ring.len(), ring.dropped()), (0, 0, 480));
 
         rx(&mut m, 1, true);
         mic(&mut m, 1, vec![2; 480]);
+        let (_, slots, enabled, samples) = m.microphone_input();
+        assert!(enabled);
+        assert_eq!((slots, samples), (1, 480));
         assert_eq!((m.io.audio_in.len(), m.io.audio_in.dropped()), (480, 480));
 
         codec_capture(&mut m, true);

@@ -110,6 +110,9 @@ impl MachineApi for Hosted {
         self.get_mut().io()
     }
 
+    fn board_rail_on(&self) -> Option<bool> {
+        self.get().board_rail_on()
+    }
     fn now(&self) -> VTime {
         self.get().now()
     }
@@ -320,6 +323,7 @@ pub struct MachineBuilder {
 }
 
 pub struct Instance {
+    board_session: bool,
     machine: NonNull<Machine>,
     pub id: InstanceId,
     publisher: IoPublisher,
@@ -385,11 +389,13 @@ impl Drop for Instance {
 
 #[derive(Default)]
 pub struct Table {
+    detached: Option<pemu_machine::machine::DetachedBoard>,
     instances: BTreeMap<u32, Instance>,
     next: u32,
 }
 
 static TABLE: Mutex<Table> = Mutex::new(Table {
+    detached: None,
     instances: BTreeMap::new(),
     next: 0,
 });
@@ -413,7 +419,13 @@ impl Table {
     }
 
     pub fn drop_handle(&mut self, handle: u32) -> bool {
-        self.instances.remove(&handle).is_some()
+        let Some(mut instance) = self.instances.remove(&handle) else {
+            return false;
+        };
+        if instance.board_session {
+            self.detached = Some(instance.machine().detach_board());
+        }
+        true
     }
 }
 
@@ -574,6 +586,12 @@ pub fn build(builder: MachineBuilder) -> Result<u32, ApiError> {
         )),
         _ => None,
     };
+    let board_session = config.board_session
+        && !machine.is_tainted()
+        && config.machine.profile == pemu_machine::config::TimingProfileId::Device;
+    if board_session && let Some(board) = with_table(|table| table.detached.take()) {
+        machine.attach_board(board);
+    }
     let publisher = IoPublisher::new(machine.io());
     let machine = NonNull::from(Box::leak(Box::new(machine)));
     let doors = SharedDoors::default();
@@ -597,6 +615,7 @@ pub fn build(builder: MachineBuilder) -> Result<u32, ApiError> {
         table.next = table.next.checked_add(1).unwrap_or(1).max(1);
         let handle = table.next;
         let mut instance = Instance {
+            board_session,
             machine,
             id,
             publisher,
@@ -1030,6 +1049,7 @@ impl Instance {
     ///   arms; `{}` disarms all.
     /// - `@report` answers `{report, roles}`: the determinism report of the last stop and the
     ///   asset roles `pemu_load` supplied, so a replay can rebuild them.
+    /// - `@battery` reads the cell and USB state without advancing the machine.
     /// - `@live` answers `{mic_next_seq, net_next_seq, hci_next_seq}`, the `seq` each live
     ///   stream's next chunk must carry.
     /// - `@journal` `{include_secrets?}` answers the input journal; see [`journal_answer`].
@@ -1062,9 +1082,28 @@ impl Instance {
                 let report = pemu_machine::determinism::report(&reason, self.machine());
                 Ok(json!({ "report": report, "roles": self.roles }))
             }
+            "@battery" => {
+                let m = self.machine();
+                let mut cell = m.board().battery.clone();
+                cell.advance(m.now());
+                Ok(json!({
+                    "socMilli": cell.soc_milli(),
+                    "mv": cell.terminal_mv(),
+                    "currentMa": cell.net_ma(),
+                    "tempC": cell.temp_deci_c() / 10,
+                    "capacityMah": cell.cfg.capacity_mah,
+                    "usb": m.board().usb.cable(),
+                    "clientOpen": m.board().usb.client_open(),
+                    "phyOn": m.board().usb.phy_on(),
+                    "wifi": pemu_api::commands::net_http::board_network(m),
+                    "rail": m.board().power.state().is_on(),
+                }))
+            }
             "@live" => {
                 let m = self.machine();
+                let (rate, slots, enabled, accepted) = m.microphone_input();
                 Ok(json!({
+                    "mic_input": { "rate": rate, "slots": slots, "enabled": enabled, "accepted": accepted },
                     "mic_next_seq": m.next_live_chunk(LiveStream::Mic).to_string(),
                     "net_next_seq": m.next_live_chunk(LiveStream::Net).to_string(),
                     "hci_next_seq": m.next_live_chunk(LiveStream::Hci).to_string(),
@@ -1078,7 +1117,7 @@ impl Instance {
             other => Err(ApiError::new(
                 E_USAGE,
                 format!(
-                    "`{other}` is not a reserved request; expected @stops, @report, @live or @journal"
+                    "`{other}` is not a reserved request; expected @stops, @report, @battery, @live or @journal"
                 ),
             )),
         }

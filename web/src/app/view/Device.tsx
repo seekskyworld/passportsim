@@ -7,12 +7,14 @@ import { cn } from "../../ui/lib/utils";
 import { Spinner } from "../../ui/spinner";
 import { downloading, downloadText } from "../download";
 import { LABEL_GUTTER_PX } from "../layout";
+import { STANDARD_IMAGE } from "../board";
 import { DEMO_IMAGE } from "../load";
 import { runsNothing } from "../loader";
 import { ZOOMS, type Zoom } from "../prefs";
 import { displayNotice, RAIL_ONLY_STATES, USB_STATES, type SkinStatus } from "../skin";
 import type { Translate } from "../i18n";
 import type { DisplayState } from "../../gl/sink";
+import { HostNetwork } from "./HostNetwork";
 import { DeviceBody } from "./DeviceBody";
 import { usePage, useStore, useT } from "./hooks";
 import { StopNotice } from "./notices";
@@ -22,6 +24,7 @@ export function Device() {
   const { mode, zoom } = useStore(page.prefs);
   const t = useT();
   const fit = useStore(page.layout).device;
+  const generation = useStore(page.generation);
   return (
     <section
       aria-label={t("device.label")}
@@ -31,6 +34,7 @@ export function Device() {
       data-zoom={zoom}
     >
       <DeviceBody fit={fit} gutter={LABEL_GUTTER_PX} />
+      <HostNetwork key={generation} generation={generation} />
       <StopNotice />
       <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
         <KeyHints t={t} />
@@ -111,6 +115,7 @@ function SimpleStatus() {
   const t = useT();
   const header = useStore(page.header);
   const stopped = useStore(page.stop) !== null;
+  const off = useStore(page.cell)?.rail === false;
   const empty = runsNothing(useStore(page.loader.store));
   const boot = useStore(page.boot);
   const demo = header.image === DEMO_IMAGE;
@@ -123,17 +128,23 @@ function SimpleStatus() {
         : "starting"
       : stopped
         ? "stopped"
-        : header.running
-          ? "running"
-          : "paused";
-  const word = state === "starting" && downloading(boot.download) ? downloadText(t, boot.download) : t(`status.${state}`);
+        : off
+          ? "off"
+          : header.running
+            ? "running"
+            : "paused";
+  const word = state === "off"
+    ? t("battery.off")
+    : state === "starting" && downloading(boot.download)
+      ? downloadText(t, boot.download)
+      : t(`status.${state}`);
   return (
     <div
       aria-busy={state === "starting" ? "true" : undefined}
       className="sim-status flex max-w-full flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm"
       role="status"
     >
-      <span className="inline-flex items-center gap-2" data-running={header.running ? "true" : "false"} data-state={state}>
+      <span className="inline-flex items-center gap-2" data-running={state === "running"} data-state={state}>
         {state === "starting" ? (
           <Spinner aria-hidden="true" aria-label={undefined} className="size-3.5 text-muted-foreground" role={undefined} />
         ) : (
@@ -142,7 +153,7 @@ function SimpleStatus() {
             className={cn(
               "size-2 rounded-full",
               state === "running" && "bg-foreground",
-              (state === "paused" || state === "empty") && "border border-muted-foreground",
+              (state === "paused" || state === "empty" || state === "off") && "border border-muted-foreground",
               (state === "stopped" || state === "failed") && "bg-destructive",
             )}
           />
@@ -154,7 +165,7 @@ function SimpleStatus() {
       {empty || boot.starting ? null : (
         <>
           <span className="max-w-64 truncate text-muted-foreground" data-image={header.image} title={header.image}>
-            {demo ? t("status.demo") : header.image}
+            {demo ? t("status.demo") : header.image === STANDARD_IMAGE ? t("board.stock") : header.image}
           </span>
           <span className="font-mono text-muted-foreground text-xs tabular-nums">{t("status.vt", { vt: header.virtualTime })}</span>
           <span className="font-mono text-muted-foreground text-xs tabular-nums" data-speed>

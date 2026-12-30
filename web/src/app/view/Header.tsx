@@ -4,6 +4,7 @@
 
 import { LanguagesIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
+import { MicButton } from "./MicButton";
 import { Button } from "../../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../../ui/menu";
 import { Tabs, TabsList, TabsTab } from "../../ui/tabs";
@@ -86,6 +87,7 @@ export function Header() {
       {/* Room for the static badge, so nothing on the right ever runs under it. */}
       <span aria-hidden="true" className="w-22 shrink-0" />
       <div className="ms-auto flex items-center gap-1 sm:gap-2">
+        <MicButton activeOnly />
         <Tabs
           onValueChange={(value) => {
             if (isMode(value)) {

@@ -129,7 +129,8 @@ pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
         out.extend_from_slice(&0xC00Cu16.to_be_bytes());
         out.extend_from_slice(&TYPE_A.to_be_bytes());
         out.extend_from_slice(&CLASS_IN.to_be_bytes());
-        out.extend_from_slice(&ZONE_TTL.to_be_bytes());
+        let ttl = ZONE_TTL;
+        out.extend_from_slice(&ttl.to_be_bytes());
         out.extend_from_slice(&4u16.to_be_bytes());
         out.extend_from_slice(&ip);
     }
